@@ -42,5 +42,6 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           TARGET_STATION: ${{ github.event.inputs.station }}
+          SEOUL_API_KEY: ${{ secrets.SEOUL_API_KEY }}
           HORIZON_HOURS: ${{ github.event.inputs.horizon_hours }}
         run: python test_predict_workflow.py
