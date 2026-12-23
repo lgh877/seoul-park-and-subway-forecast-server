@@ -276,8 +276,11 @@ def fetch_seoul_vol_hour(spot_num: str, target_dt: datetime, timeout: float = 5.
             return {}
 
         for row in root.findall(".//row"):
-            io_label = io_map.get((row.findtext("IO_TYPE") or "").strip())
-            vol_raw = (row.findtext("VOL") or "").strip()
+            # XML 실제 태그명이 소문자(<io_type>, <vol>)이므로 수정
+            io_text = row.findtext("io_type") or row.findtext("IO_TYPE") or ""
+            vol_text = row.findtext("vol") or row.findtext("VOL") or ""
+            io_label = io_map.get(io_text.strip())
+            vol_raw = vol_text.strip()
             if not io_label or not vol_raw:
                 continue
             try:
