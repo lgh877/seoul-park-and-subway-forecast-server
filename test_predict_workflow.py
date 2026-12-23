@@ -25,22 +25,22 @@ STATION_ARTIFACTS = {
     "yeouido_line5": {
         "group": "yeouido",
         "label": "여의도 [5호선]",
-        "bundle": BASE_DIR / "models" / "yeouido_line5_traffic_residual_models.joblib",
-        "spec": BASE_DIR / "models" / "yeouido_line5_traffic_residual_spec.json",
+        "bundle": BASE_DIR / "models" / "yeouido_line5_traffic_residual_models2.joblib",
+        "spec": BASE_DIR / "models" / "yeouido_line5_traffic_residual_spec2.json",
         "has_wind": False,
     },
     "yeouido_line9": {
         "group": "yeouido",
         "label": "여의도 [9호선]",
-        "bundle": BASE_DIR / "models" / "yeouido_line9_traffic_residual_models.joblib",
-        "spec": BASE_DIR / "models" / "yeouido_line9_traffic_residual_spec.json",
+        "bundle": BASE_DIR / "models" / "yeouido_line9_traffic_residual_models2.joblib",
+        "spec": BASE_DIR / "models" / "yeouido_line9_traffic_residual_spec2.json",
         "has_wind": False,
     },
     "gangnam_shinbundang": {
         "group": "gangnam",
         "label": "강남 [신분당선]",
-        "bundle": BASE_DIR / "models" / "gangnam_shinbundang_traffic_residual_models.joblib",
-        "spec": BASE_DIR / "models" / "gangnam_shinbundang_traffic_residual_spec.json",
+        "bundle": BASE_DIR / "models" / "gangnam_shinbundang_traffic_residual_models2.joblib",
+        "spec": BASE_DIR / "models" / "gangnam_shinbundang_traffic_residual_spec2.json",
         "has_wind": True,
     },
 }
