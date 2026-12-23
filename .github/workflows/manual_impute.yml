@@ -1,0 +1,44 @@
+name: Manual Traffic Check & Imputation
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '실행 모드 선택 (check: 현황 점검만 / apply: 0·NULL 보간 DB 반영)'
+        required: true
+        type: choice
+        options:
+          - check
+          - apply
+        default: check
+
+concurrency:
+  group: supabase-hourly-sync
+  cancel-in-progress: false
+
+jobs:
+  check-and-impute:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. 레포지토리 코드 체크아웃
+        uses: actions/checkout@v4
+
+      - name: 2. Python 환경 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: 3. 의존성 패키지 설치
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 4. 교통량 이상치(0·NULL) 점검 및 보정 실행
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SEOUL_API_KEY: ${{ secrets.SEOUL_API_KEY }}
+          RUN_MODE: ${{ github.event.inputs.mode }}
+        run: python manual_check_ci.py
