@@ -1,0 +1,8 @@
+supabase
+requests
+pandas
+numpy
+joblib
+python-dotenv
+fastapi
+apscheduler
