@@ -37,11 +37,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: 4. 모델 추론 실험 실행
+      - name: 4. 모델과 전처리 회귀 검증
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+        run: python -m unittest discover -s tests -v
+
+      - name: 5. 모델 추론 실험 실행
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           TARGET_STATION: ${{ github.event.inputs.station }}
-          SEOUL_API_KEY: ${{ secrets.SEOUL_API_KEY }}
           HORIZON_HOURS: ${{ github.event.inputs.horizon_hours }}
         run: python test_predict_workflow.py

@@ -5,6 +5,7 @@ import time
 import xml.etree.ElementTree as ET
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from functools import cache
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
@@ -15,9 +16,21 @@ import pandas as pd
 import requests
 from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
 from supabase import Client, create_client
+
+from model_inference import (
+    STATION_GROUPS,
+    ForecastInputs,
+    load_forecast_model,
+    load_forecast_spec,
+    predict_forecast,
+    prepare_traffic,
+    prepare_weather,
+    traffic_history_hours,
+    weather_window,
+)
 
 load_dotenv()
 
@@ -27,16 +40,16 @@ logger = logging.getLogger("SubwayDataBackend")
 BASE_DIR = Path(__file__).resolve().parent
 KST = ZoneInfo("Asia/Seoul")
 
-SUPABASE_URL = os.environ["SUPABASE_URL"]
-SUPABASE_KEY = os.environ["SUPABASE_KEY"]
-SEOUL_API_KEY = os.environ["SEOUL_API_KEY"]
-
-supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
-
 LOOKBACK_TRAFFIC_HOURS = 504
-PAST_WEATHER_HOURS = 49
-FUTURE_WEATHER_HOURS = 54
+PAST_WEATHER_HOURS = 54
+FUTURE_WEATHER_HOURS = 72
 MIN_API_INTERVAL_SEC = 0.2
+WEATHER_DB_COLUMNS = {
+    "temp_c": "기온(°C)",
+    "rain_mm": "강수량(mm)",
+    "humidity_pct": "습도(%)",
+    "wind_ms": "풍속(m/s)",
+}
 
 EVENT_EXCLUSION_NOTICE = (
     "[안내] 규모 예측이 불가능한 비정형 대형 행사(집회·마라톤 등)는 "
@@ -46,6 +59,7 @@ EVENT_EXCLUSION_NOTICE = (
 STATION_CONFIG = {
     "yeouido": {
         "label": "여의도 [5·9호선]",
+        "input_model": "yeouido_line5",
         "lat": 37.5216,
         "lon": 126.9242,
         "traffic_table": "traffic_yeouido_hourly",
@@ -61,11 +75,11 @@ STATION_CONFIG = {
             "d28_out": "D-28_유출",
             "d41_out": "D-41_유출",
         },
-        "weather_model_cols": ["기온(°C)", "강수량(mm)", "습도(%)"],
         "imputer_path": BASE_DIR / "models" / "traffic_fallback_imputer.joblib",
     },
     "gangnam": {
         "label": "강남 [신분당선]",
+        "input_model": "gangnam_shinbundang",
         "lat": 37.4979,
         "lon": 127.0276,
         "traffic_table": "traffic_gangnam_hourly",
@@ -78,7 +92,6 @@ STATION_CONFIG = {
             "d37_out": "D-37_유출",
             "d43_out": "D-43_유출",
         },
-        "weather_model_cols": ["기온(°C)", "강수량(mm)", "풍속(m/s)", "습도(%)"],
         "imputer_path": BASE_DIR / "models" / "gangnam_traffic_fallback_imputer.joblib",
     },
 }
@@ -89,12 +102,25 @@ SYNC_STATE = {
         "status": "loading",
         "progress_pct": 0.0,
         "done_hours": 0,
-        "total_hours": LOOKBACK_TRAFFIC_HOURS + 1,
+        "total_hours": traffic_history_hours(load_forecast_spec(cfg["input_model"])) + 1,
         "message": "로딩중: 과거 교통량 데이터 확인 중...",
         "latest_traffic_ts": None,
     }
-    for k in STATION_CONFIG
+    for k, cfg in STATION_CONFIG.items()
 }
+
+
+class ForecastDataUnavailable(RuntimeError):
+    pass
+
+
+@cache
+def get_supabase() -> Client:
+    url = os.getenv("SUPABASE_URL")
+    key = os.getenv("SUPABASE_KEY")
+    if not url or not key:
+        raise ForecastDataUnavailable("SUPABASE_URL과 SUPABASE_KEY를 설정해야 합니다.")
+    return create_client(url, key)
 
 
 def now_kst() -> datetime:
@@ -104,6 +130,7 @@ def now_kst() -> datetime:
 def get_latest_available_traffic_hour(now: Optional[datetime] = None) -> datetime:
     """분을 버림한 기준에서 1시간 전 시각 반환 (예: 16:30 -> 15:00+09:00)"""
     now = now or now_kst()
+    now = now.replace(tzinfo=KST) if now.tzinfo is None else now.astimezone(KST)
     return now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
 
 
@@ -178,7 +205,7 @@ def update_sync_status(
         "latest_traffic_ts": latest_iso,
     }
     try:
-        supabase.table("sync_status").upsert(
+        get_supabase().table("sync_status").upsert(
             {
                 "station_group": station_group,
                 "status": status,
@@ -196,7 +223,7 @@ def update_sync_status(
 
 
 def refresh_weather_for_station(station_group: str) -> int:
-    """Open-Meteo에서 과거 49h ~ 미래 +54h 기상 조회 후 기존 데이터 삭제·재등록"""
+    """보간과 마지막 영업일의 24시 집계에 필요한 예보까지 저장합니다."""
     cfg = STATION_CONFIG[station_group]
     t0 = now_kst().replace(minute=0, second=0, microsecond=0)
     t_start = t0 - timedelta(hours=PAST_WEATHER_HOURS)
@@ -243,8 +270,9 @@ def refresh_weather_for_station(station_group: str) -> int:
     if not records:
         raise RuntimeError(f"[{station_group}] Open-Meteo 응답에 유효한 시간대가 없습니다.")
 
-    supabase.table("weather_hourly").delete().eq("station_group", station_group).execute()
-    supabase.table("weather_hourly").insert(records).execute()
+    database = get_supabase()
+    database.table("weather_hourly").delete().eq("station_group", station_group).execute()
+    database.table("weather_hourly").insert(records).execute()
     logger.info(f"[{station_group}] 기상 갱신 완료: {records[0]['ts']} ~ {records[-1]['ts']} ({len(records)}시간)")
     return len(records)
 
@@ -258,9 +286,12 @@ def refresh_all_weather() -> None:
 
 
 def fetch_seoul_vol_hour(spot_num: str, target_dt: datetime, timeout: float = 5.0) -> Dict[str, float]:
+    api_key = os.getenv("SEOUL_API_KEY")
+    if not api_key:
+        raise RuntimeError("서울시 도로 교통량을 수집하려면 SEOUL_API_KEY가 필요합니다.")
     ymd = target_dt.strftime("%Y%m%d")
     hh = target_dt.strftime("%H")
-    url = f"http://openapi.seoul.go.kr:8088/{SEOUL_API_KEY}/xml/VolInfo/1/100/{spot_num}/{ymd}/{hh}/"
+    url = f"http://openapi.seoul.go.kr:8088/{api_key}/xml/VolInfo/1/100/{spot_num}/{ymd}/{hh}/"
 
     io_map = {"1": "유입", "2": "유출", "유입": "유입", "유출": "유출"}
     sums: Dict[str, float] = {}
@@ -291,8 +322,8 @@ def fetch_seoul_vol_hour(spot_num: str, target_dt: datetime, timeout: float = 5.
             col_name = f"{spot_num}_{io_label}"
             sums[col_name] = sums.get(col_name, 0.0) + vol_val
             counts[col_name] = counts.get(col_name, 0) + 1
-    except Exception as e:
-        logger.error(f"OpenAPI 호출 실패 ({spot_num}, {ymd} {hh}시): {e}")
+    except (requests.RequestException, ET.ParseError) as exc:
+        logger.error("OpenAPI 호출 실패 (%s, %s %s시): %s", spot_num, ymd, hh, type(exc).__name__)
         return {}
 
     return {k: sums[k] for k in sums if counts.get(k, 0) > 0}
@@ -300,7 +331,7 @@ def fetch_seoul_vol_hour(spot_num: str, target_dt: datetime, timeout: float = 5.
 
 def get_existing_traffic_timestamps(table_name: str, t_start: datetime, t_end: datetime) -> Set[datetime]:
     res = (
-        supabase.table(table_name)
+        get_supabase().table(table_name)
         .select("ts")
         .gte("ts", to_kst_iso(t_start))
         .lte("ts", to_kst_iso(t_end))
@@ -314,7 +345,7 @@ def get_existing_traffic_timestamps(table_name: str, t_start: datetime, t_end: d
 
 
 def prune_old_traffic_rows(table_name: str, t_start: datetime) -> None:
-    supabase.table(table_name).delete().lt("ts", to_kst_iso(t_start)).execute()
+    get_supabase().table(table_name).delete().lt("ts", to_kst_iso(t_start)).execute()
 
 
 def sync_traffic_for_station(station_group: str, is_startup: bool = False) -> None:
@@ -329,8 +360,9 @@ def sync_traffic_for_station(station_group: str, is_startup: bool = False) -> No
         model_to_db = {v: k for k, v in cfg["db_to_model_col"].items()}
 
         t_latest = get_latest_available_traffic_hour()
-        t_start = t_latest - timedelta(hours=LOOKBACK_TRAFFIC_HOURS)
-        required_hours = [t_start + timedelta(hours=i) for i in range(LOOKBACK_TRAFFIC_HOURS + 1)]
+        history_hours = traffic_history_hours(load_forecast_spec(cfg["input_model"]))
+        t_start = t_latest - timedelta(hours=history_hours)
+        required_hours = [t_start + timedelta(hours=i) for i in range(history_hours + 1)]
         total_req = len(required_hours)
 
         existing_set = get_existing_traffic_timestamps(table_name, t_start, t_latest)
@@ -340,7 +372,7 @@ def sync_traffic_for_station(station_group: str, is_startup: bool = False) -> No
         if not missing_hours:
             prune_old_traffic_rows(table_name, t_start)
             update_sync_status(station_group, "ready", total_req, total_req, "서비스 준비 완료", t_latest)
-            logger.info(f"[{station_group}] 505시간 교통량 충족 완료 (추가 호출 0건)")
+            logger.info(f"[{station_group}] {total_req}시간 교통량 충족 완료 (추가 호출 0건)")
             return
 
         if is_startup:
@@ -380,7 +412,7 @@ def sync_traffic_for_station(station_group: str, is_startup: bool = False) -> No
             done_count += 1
 
             if len(batch_records) >= 10 or idx == len(missing_hours):
-                supabase.table(table_name).upsert(batch_records, on_conflict="ts").execute()
+                get_supabase().table(table_name).upsert(batch_records, on_conflict="ts").execute()
                 batch_records.clear()
 
                 if is_startup and idx < len(missing_hours):
@@ -418,97 +450,77 @@ def hourly_scheduled_job() -> None:
             sync_traffic_for_station(group, is_startup=False)
 
 
+def fetch_hourly_rows(
+    table: str,
+    column_mapping: dict[str, str],
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    station_group: Optional[str] = None,
+) -> pd.DataFrame:
+    query = get_supabase().table(table).select(",".join(["ts", *column_mapping]))
+    if station_group is not None:
+        query = query.eq("station_group", station_group)
+    rows = query.gte("ts", to_kst_iso(start)).lte("ts", to_kst_iso(end)).order("ts").execute().data or []
+    if not rows:
+        raise ForecastDataUnavailable(f"Supabase {table}에 요청 시간대 데이터가 없습니다.")
+
+    frame = pd.DataFrame.from_records(rows)
+    index = pd.to_datetime(frame.pop("ts"), format="ISO8601", utc=True).dt.tz_convert(KST).dt.tz_localize(None)
+    frame.index = index
+    frame = frame[list(column_mapping)].rename(columns=column_mapping)
+    frame = frame.loc[~frame.index.duplicated(keep="last")].sort_index()
+    return frame.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
+
+
+def load_forecast_inputs(station: str, horizon_hours: int) -> ForecastInputs:
+    spec = load_forecast_spec(station)
+    max_horizon = spec["baseline_and_residual_architecture"]["max_horizon"]
+    if not 1 <= horizon_hours <= max_horizon:
+        raise ValueError(f"예측 범위는 1~{max_horizon}시간입니다.")
+
+    group = STATION_GROUPS[station]
+    cfg = STATION_CONFIG[group]
+    origin = pd.Timestamp(get_latest_available_traffic_hour()).tz_localize(None)
+    traffic_start = origin - pd.Timedelta(hours=traffic_history_hours(spec))
+    weather_start, weather_end = weather_window(origin, horizon_hours, spec)
+    weather_cols = set(spec["serving_input_contract"]["required_weather_columns"])
+    weather_mapping = {key: col for key, col in WEATHER_DB_COLUMNS.items() if col in weather_cols}
+    try:
+        traffic_raw = fetch_hourly_rows(cfg["traffic_table"], cfg["db_to_model_col"], traffic_start, origin)
+        weather_raw = fetch_hourly_rows("weather_hourly", weather_mapping, weather_start, weather_end, group)
+    except ForecastDataUnavailable:
+        raise
+    except Exception as exc:
+        raise ForecastDataUnavailable("Supabase에서 모델 입력을 읽지 못했습니다.") from exc
+
+    traffic = prepare_traffic(traffic_raw, origin, spec)
+    raw_weather, weather = prepare_weather(weather_raw, origin, horizon_hours, spec)
+    notices = [EVENT_EXCLUSION_NOTICE]
+    window = spec["serving_input_contract"]["history_and_forecast_window"]
+    traffic_start = origin - pd.Timedelta(hours=window["past_traffic_lookback_hours"])
+    traffic_missing = int(traffic.loc[traffic_start:].isna().sum().sum())
+    if traffic_missing:
+        notices.append(f"[교통량] 최대 4시간 전방 채움 후 {traffic_missing}개 셀이 결측입니다.")
+    weather_start = origin - pd.Timedelta(hours=window["past_weather_lookback_hours"])
+    limit = spec["timeline_and_missing_value_rules"]["missing_value_imputation"]["weather_columns"]["limit"]
+    last_required_hour = weather_end - pd.Timedelta(hours=limit)
+    weather_missing = int(weather.loc[weather_start:last_required_hour].isna().sum().sum())
+    if weather_missing:
+        notices.append(f"[기상] 시간별 보간 후 {weather_missing}개 셀이 결측입니다.")
+    return ForecastInputs(origin, traffic, raw_weather, weather, notices)
+
+
 def load_serving_dataframes(station_group: str) -> Tuple[pd.DataFrame, pd.DataFrame, List[str]]:
-    cfg = STATION_CONFIG[station_group]
-    t_latest = get_latest_available_traffic_hour()
-    t_start = t_latest - timedelta(hours=LOOKBACK_TRAFFIC_HOURS)
+    station = STATION_CONFIG[station_group]["input_model"]
+    inputs = load_forecast_inputs(station, 48)
+    traffic = inputs.traffic.loc[inputs.origin - pd.Timedelta(hours=LOOKBACK_TRAFFIC_HOURS):]
+    return traffic, inputs.weather, inputs.notices
 
-    tr_res = (
-        supabase.table(cfg["traffic_table"])
-        .select("*")
-        .gte("ts", to_kst_iso(t_start))
-        .lte("ts", to_kst_iso(t_latest))
-        .order("ts")
-        .execute()
-    )
-    tr_df = pd.DataFrame(tr_res.data or [])
-    if tr_df.empty:
-        raise ValueError(f"[{station_group}] Supabase 교통량 테이블이 비어 있습니다.")
 
-    tr_df["ts"] = pd.to_datetime(tr_df["ts"], utc=True).dt.tz_convert(KST).dt.tz_localize(None)
-    tr_df = tr_df.set_index("ts").rename(columns=cfg["db_to_model_col"])
-    model_tr_cols = list(cfg["db_to_model_col"].values())
-
-    full_tr_idx = pd.date_range(
-        start=t_start.replace(tzinfo=None),
-        end=t_latest.replace(tzinfo=None),
-        freq="1h",
-    )
-    tr_df = tr_df.reindex(full_tr_idx)[model_tr_cols]
-
-    notices: List[str] = [EVENT_EXCLUSION_NOTICE]
-    tr_df[model_tr_cols] = tr_df[model_tr_cols].ffill(limit=4)
-
-    imputer = IMPUTERS.get(station_group)
-    imputed_counts: Dict[str, int] = {}
-    recent_imputed: List[str] = []
-    recent_cutoff = t_latest.replace(tzinfo=None) - timedelta(hours=3)
-
-    for col in model_tr_cols:
-        na_mask = tr_df[col].isna()
-        if not na_mask.any():
-            continue
-        na_times = tr_df.index[na_mask]
-        if imputer and imputer.available:
-            for ts in na_times:
-                tr_df.at[ts, col] = imputer.get_value(ts, col)
-        imputed_counts[col] = len(na_times)
-        if any(ts >= recent_cutoff for ts in na_times):
-            recent_imputed.append(col)
-
-    if imputed_counts:
-        total_cells = sum(imputed_counts.values())
-        detail = ", ".join([f"{k}({v}h)" for k, v in imputed_counts.items()])
-        warn_msg = (
-            f"[{cfg['label']} 주의: 교통량 장기 결측 보정 적용] 총 {total_cells}개 시점-지점 구간이 "
-            f"4시간 초과 결측되어 (월·평일/주말/명절·시) 평상시 추이값으로 대체되었습니다. "
-            f"실시간 변동성 미반영으로 오차가 커질 수 있습니다. ({detail})"
-        )
-        logger.warning(warn_msg)
-        notices.append(warn_msg)
-
-        if recent_imputed:
-            recent_msg = (
-                f"[{cfg['label']} 주의: 최근 3시간 실시간 교통량 결측] 직전 구간({', '.join(recent_imputed)})에 "
-                f"보정값이 사용되어 단기(+1~6시간) 예측 정확도가 낮을 수 있습니다."
-            )
-            logger.warning(recent_msg)
-            notices.append(recent_msg)
-
-    w_res = (
-        supabase.table("weather_hourly")
-        .select("ts,temp_c,rain_mm,humidity_pct,wind_ms")
-        .eq("station_group", station_group)
-        .order("ts")
-        .execute()
-    )
-    w_df = pd.DataFrame(w_res.data or [])
-    if w_df.empty:
-        raise ValueError(f"[{station_group}] Supabase 기상 테이블이 비어 있습니다.")
-
-    w_df["ts"] = pd.to_datetime(w_df["ts"], utc=True).dt.tz_convert(KST).dt.tz_localize(None)
-    w_df = w_df.set_index("ts").rename(
-        columns={
-            "temp_c": "기온(°C)",
-            "rain_mm": "강수량(mm)",
-            "humidity_pct": "습도(%)",
-            "wind_ms": "풍속(m/s)",
-        }
-    )
-    w_cols = cfg["weather_model_cols"]
-    w_df = w_df[w_cols].interpolate(method="linear", limit=4)
-
-    return tr_df, w_df, notices
+def load_station_predictions(station: str, horizon_hours: int) -> tuple[ForecastInputs, pd.DataFrame]:
+    model = load_forecast_model(station)
+    inputs = load_forecast_inputs(station, horizon_hours)
+    return inputs, predict_forecast(model, inputs, horizon_hours)
 
 
 scheduler = BackgroundScheduler(timezone=KST)
@@ -516,9 +528,6 @@ scheduler = BackgroundScheduler(timezone=KST)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    for group, cfg in STATION_CONFIG.items():
-        IMPUTERS[group] = FallbackImputerWrapper(cfg["imputer_path"])
-
     refresh_all_weather()
 
     for group in STATION_CONFIG:
@@ -568,7 +577,11 @@ def get_station_ready_inputs(station_group: str):
             },
         )
 
-    tr_df, w_df, notices = load_serving_dataframes(station_group)
+    try:
+        tr_df, w_df, notices = load_serving_dataframes(station_group)
+    except ForecastDataUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    latest = tr_df.iloc[-1]
     return {
         "status": "ready",
         "loading": False,
@@ -584,5 +597,29 @@ def get_station_ready_inputs(station_group: str):
             "hours": len(w_df),
         },
         "notices": notices,
-        "latest_traffic_sample": tr_df.iloc[-1].round(1).to_dict(),
+        "latest_traffic_sample": {
+            col: round(float(value), 1) if pd.notna(value) else None
+            for col, value in latest.items()
+        },
+    }
+
+
+@app.get("/api/predict/{station}")
+def get_station_predictions(station: str, horizon_hours: int = Query(default=6, ge=1, le=48)):
+    if station not in STATION_GROUPS:
+        raise HTTPException(status_code=404, detail=f"지원하지 않는 역입니다: {station}")
+    try:
+        inputs, forecast = load_station_predictions(station, horizon_hours)
+    except ForecastDataUnavailable as exc:
+        logger.warning("[%s] %s", station, exc)
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    spec = load_forecast_spec(station)
+    return {
+        "station": station,
+        "label": spec["station_label"],
+        "origin_ts": to_kst_iso(inputs.origin),
+        "notices": inputs.notices,
+        "forecasts": forecast.assign(
+            target_ts=[to_kst_iso(ts) for ts in forecast.index]
+        ).to_dict(orient="records"),
     }

@@ -1,8 +1,10 @@
 supabase
 requests
-pandas
-numpy
-joblib
+pandas==3.0.3
+numpy==2.4.6
+joblib==1.5.3
+scikit-learn==1.9.0
 python-dotenv
 fastapi
+uvicorn
 apscheduler

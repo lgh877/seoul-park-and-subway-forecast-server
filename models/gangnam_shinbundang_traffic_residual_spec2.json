@@ -54,6 +54,7 @@
       "past_weather_lookback_hours": 48,
       "past_weather_note": "rain_prev48_sum 및 전일_누적강수량 계산을 위해 출발 시각(t0) 이전 최소 48시간 기상 실측값 필요",
       "future_weather_horizon_hours": 54,
+      "daily_weather_coverage_note": "목표 영업일의 일별 기상 통계를 위해 마지막 운행 목표일의 24시가 +54시간 이후라면 그 시각까지 기상을 조회",
       "future_weather_note": "h=48 목표 시점의 temp_chg_next6 / rain_next3_sum 계산을 위해 출발 시각(t0) 기준 최대 +54시간 기상 예보 필요"
     }
   },
@@ -306,6 +307,7 @@
   },
   "feature_engineering": {
     "daily_weather_aggregation": {
+      "group_key": "영업일 (01~24시의 압축 전 기상을 보간 전에 집계)",
       "metrics": [
         "일평균기온",
         "일중앙기온",

@@ -13,7 +13,7 @@ from main import (
     FallbackImputerWrapper,
     get_latest_available_traffic_hour,
     now_kst,
-    supabase,
+    get_supabase,
     to_kst_iso,
 )
 
@@ -26,7 +26,7 @@ def fetch_raw_traffic_df(station_group: str):
     t_start = t_latest - timedelta(hours=LOOKBACK_TRAFFIC_HOURS)
 
     res = (
-        supabase.table(cfg["traffic_table"])
+        get_supabase().table(cfg["traffic_table"])
         .select("*")
         .gte("ts", to_kst_iso(t_start))
         .lte("ts", to_kst_iso(t_latest))
@@ -116,7 +116,7 @@ def check_and_optionally_apply(station_group: str, apply_changes: bool) -> None:
         records.append(row)
 
     for i in range(0, len(records), 50):
-        supabase.table(cfg["traffic_table"]).upsert(records[i : i + 50], on_conflict="ts").execute()
+        get_supabase().table(cfg["traffic_table"]).upsert(records[i : i + 50], on_conflict="ts").execute()
 
     print(f"\n  ✅ [apply 모드] 총 {len(records)}개 시각의 보정값을 Supabase에 반영했습니다.")
 
