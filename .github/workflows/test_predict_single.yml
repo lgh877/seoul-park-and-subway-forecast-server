@@ -1,0 +1,40 @@
+name: Test Single Time Prediction
+
+on:
+  workflow_dispatch:
+    inputs:
+      station:
+        description: '예측 대상 역 선택'
+        required: true
+        type: choice
+        options:
+          - yeouido_line5
+          - yeouido_line9
+          - gangnam_shinbundang
+          - gangnam_line2
+        default: yeouido_line5
+      hours_ahead:
+        description: '기준 시각 이후 단일 예측 시차 (1~48)'
+        required: true
+        type: string
+        default: '1'
+
+jobs:
+  predict-single:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Run single time prediction
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          TARGET_STATION: ${{ inputs.station }}
+          HOURS_AHEAD: ${{ inputs.hours_ahead }}
+          OMP_NUM_THREADS: '1'
+          OPENBLAS_NUM_THREADS: '1'
+        run: python predict_single_workflow.py

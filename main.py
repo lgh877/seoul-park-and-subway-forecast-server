@@ -646,10 +646,16 @@ def get_station_ready_inputs(station_group: str):
     }
 
 
+from typing import Literal
+
+StationChoice = Literal["yeouido_line5", "yeouido_line9", "gangnam_shinbundang", "gangnam_line2"]
+
+
 @app.get("/api/predict/{station}")
-def get_station_predictions(station: str, horizon_hours: int = Query(default=6, ge=1, le=48)):
-    if station not in STATION_GROUPS:
-        raise HTTPException(status_code=404, detail=f"지원하지 않는 역입니다: {station}")
+def get_station_predictions(station: StationChoice, horizon_hours: int = Query(default=6, ge=1, le=48)):
+    if station == "gangnam_line2":
+        from line2_service import get_line2
+        return get_line2(horizon_hours)
     try:
         inputs, forecast = load_station_predictions(station, horizon_hours)
     except ForecastDataUnavailable as exc:
@@ -665,3 +671,15 @@ def get_station_predictions(station: str, horizon_hours: int = Query(default=6, 
             target_ts=[to_kst_iso(ts) for ts in forecast.index]
         ).to_dict(orient="records"),
     }
+
+
+@app.get("/api/predict-single/{station}")
+def get_single_prediction(station: StationChoice, hours_ahead: int = Query(default=1, ge=1, le=48)):
+    """Return only the requested lead time, relative to the model's origin."""
+    result = get_station_predictions(station, hours_ahead)
+    if isinstance(result, JSONResponse):
+        return result
+    forecasts = result["forecasts"]
+    if len(forecasts) != hours_ahead:
+        raise HTTPException(status_code=503, detail="Unexpected forecast length")
+    return {**result, "hours_ahead": hours_ahead, "forecasts": forecasts[-1:]}
