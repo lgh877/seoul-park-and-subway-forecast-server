@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "year": 2027,
+  "reviewed": false,
+  "holidays": [],
+  "festivals": [
+    {
+      "kind": "seollal",
+      "main_date": "",
+      "holiday_dates": []
+    },
+    {
+      "kind": "chuseok",
+      "main_date": "",
+      "holiday_dates": []
+    }
+  ],
+  "line2_lunar_holiday_dates": []
+}

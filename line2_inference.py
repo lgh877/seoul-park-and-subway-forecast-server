@@ -5,7 +5,7 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-import holidays
+from calendar_utils import calendar_rules
 
 ROOT = Path(__file__).resolve().parent / "models"
 PREFIX = "gangnam_line2_filled_traffic_weather_residual"
@@ -49,8 +49,9 @@ def build_features(traffic, weather, origin, targets, spec):
     if weather.shape != (3,) or not np.isfinite(weather).all() or (weather[1:] < 0).any():
         raise ValueError("체감온도·강수량·적설량 관측이 필요합니다.")
     years = range((targets.min()-pd.Timedelta(hours=28)).year, (targets.max()+pd.Timedelta(days=1)).year+1)
-    kr = holidays.KR(years=years, language="ko")
-    def dayoff(day): return int(day.weekday() >= 5 or day in kr)
+    rules, lunar = calendar_rules(years, line2=True)
+    kr = rules["kr_holidays"]
+    def dayoff(day): return int(day.weekday() >= 5 or day.isoformat() in kr)
     records=[]
     for target in targets:
         h_float = (target-origin)/pd.Timedelta(hours=1)
@@ -58,11 +59,10 @@ def build_features(traffic, weather, origin, targets, spec):
             raise ValueError("예측 시각은 기준 시각의 1~48시간 이후 정시여야 합니다.")
         h=int(h_float)
         date=(target-pd.Timedelta(hours=4)).date()
-        name=kr.get(date, "")
         common={"target_hour":target.hour, "day_of_week":date.weekday(),
                 "month_sin":np.sin(2*np.pi*(date.month-1)/12),
                 "month_cos":np.cos(2*np.pi*(date.month-1)/12),
-                "is_holiday":int(date in kr), "is_lunar_holiday":int("설날" in name or "추석" in name),
+                "is_holiday":int(date.isoformat() in kr), "is_lunar_holiday":int(date.isoformat() in lunar),
                 "previous_day_off":dayoff(date-pd.Timedelta(days=1)),
                 "next_day_off":dayoff(date+pd.Timedelta(days=1)), "horizon":h,
                 "체감온도":weather[0], "강수량(mm)":weather[1], "적설(cm)":weather[2]}

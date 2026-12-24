@@ -170,7 +170,9 @@ class FallbackImputerWrapper:
         if not self.available:
             return np.nan
         m, h = ts.month, ts.hour
-        d_type = _classify_day_type(ts, self.kr_holidays, self.kr_myeongjeol)
+        from calendar_utils import calendar_rules
+        rules, _ = calendar_rules([ts.year], {"kr_holidays": self.kr_holidays, "kr_myeongjeol": self.kr_myeongjeol})
+        d_type = _classify_day_type(ts, rules["kr_holidays"], rules["kr_myeongjeol"])
         for table, key in [
             (self.lookup_m_d_h, (m, d_type, h)),
             (self.lookup_d_h, (d_type, h)),
@@ -656,9 +658,10 @@ def get_station_predictions(station: StationChoice, horizon_hours: int = Query(d
     if station == "gangnam_line2":
         from line2_service import get_line2
         return get_line2(horizon_hours)
+    from calendar_utils import CalendarUnavailable
     try:
         inputs, forecast = load_station_predictions(station, horizon_hours)
-    except ForecastDataUnavailable as exc:
+    except (ForecastDataUnavailable, CalendarUnavailable) as exc:
         logger.warning("[%s] %s", station, exc)
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     spec = load_forecast_spec(station)

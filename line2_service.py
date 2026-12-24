@@ -78,7 +78,11 @@ async def post_line2(request: Request):
         return error(503,"INPUT_UNAVAILABLE",str(exc))
     if any(not 1 <= (t-origin)/pd.Timedelta(hours=1) <= 48 for t in times):
         return error(422,"TARGET_OUT_OF_RANGE","목표 시각은 기준 시각에서 1~48시간 이내여야 합니다.")
-    predictions=predict(traffic,weather,origin,sorted(times))
+    from calendar_utils import CalendarUnavailable
+    try:
+        predictions=predict(traffic,weather,origin,sorted(times))
+    except CalendarUnavailable as exc:
+        return error(503,"CALENDAR_UNAVAILABLE",str(exc))
     return {"station_id":"0222","as_of":origin.tz_localize("Asia/Seoul").isoformat(),"predictions":predictions}
 
 def get_line2(horizon_hours: int=6):
@@ -89,5 +93,10 @@ def get_line2(horizon_hours: int=6):
     except RuntimeError as exc:
         return error(503,"INPUT_UNAVAILABLE",str(exc))
     targets=pd.date_range(origin+pd.Timedelta(hours=1),periods=horizon_hours,freq="h")
+    from calendar_utils import CalendarUnavailable
+    try:
+        forecasts=predict(traffic,weather,origin,targets)
+    except CalendarUnavailable as exc:
+        return error(503,"CALENDAR_UNAVAILABLE",str(exc))
     return {"station":"gangnam_line2","origin_ts":origin.tz_localize("Asia/Seoul").isoformat(),
-            "forecasts":predict(traffic,weather,origin,targets)}
+            "forecasts":forecasts}

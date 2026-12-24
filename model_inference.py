@@ -161,8 +161,10 @@ def prepare_weather(
 
 
 def calendar_features(index: pd.DatetimeIndex, spec: dict) -> pd.DataFrame:
-    rules = spec["calendar_and_holiday_rules"]
+    from calendar_utils import calendar_rules
     dates = business_dates(index)
+    years = range((dates.min() - pd.Timedelta(days=7)).year, (dates.max() + pd.Timedelta(days=7)).year + 1)
+    rules, _ = calendar_rules(years, spec["calendar_and_holiday_rules"])
     date_strings = dates.strftime("%Y-%m-%d")
     dow = dates.dayofweek.to_numpy()
     op_hours = np.where(index.hour == 0, 24, index.hour)
