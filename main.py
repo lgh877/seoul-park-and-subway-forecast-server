@@ -233,7 +233,7 @@ def refresh_weather_for_station(station_group: str) -> int:
     params = {
         "latitude": cfg["lat"],
         "longitude": cfg["lon"],
-        "hourly": "temperature_2m,precipitation,relative_humidity_2m,wind_speed_10m",
+        "hourly": "temperature_2m,precipitation,relative_humidity_2m,wind_speed_10m,snow_depth",
         "wind_speed_unit": "ms",
         "timezone": "Asia/Seoul",
         "past_days": 3,
@@ -242,13 +242,19 @@ def refresh_weather_for_station(station_group: str) -> int:
 
     resp = requests.get(url, params=params, timeout=10.0)
     resp.raise_for_status()
-    hourly = resp.json().get("hourly", {})
+    payload = resp.json()
+    if payload.get("hourly_units", {}).get("snow_depth") != "m":
+        raise RuntimeError(f"[{station_group}] Open-Meteo 적설 깊이 단위를 확인할 수 없습니다.")
+    hourly = payload.get("hourly", {})
 
     times = hourly.get("time", [])
     temps = hourly.get("temperature_2m", [])
     rains = hourly.get("precipitation", [])
     hums = hourly.get("relative_humidity_2m", [])
     winds = hourly.get("wind_speed_10m", [])
+    snow_depth = hourly.get("snow_depth", [])
+    if not times or any(len(values) != len(times) for values in (temps, rains, hums, winds, snow_depth)):
+        raise RuntimeError(f"[{station_group}] Open-Meteo 시간별 배열이 누락되었거나 길이가 다릅니다.")
 
     now_iso = to_kst_iso(now_kst())
     records = []
@@ -263,6 +269,7 @@ def refresh_weather_for_station(station_group: str) -> int:
                     "rain_mm": float(rains[i]) if rains[i] is not None else None,
                     "humidity_pct": float(hums[i]) if hums[i] is not None else None,
                     "wind_ms": float(winds[i]) if winds[i] is not None else None,
+                    "snow_cm": float(snow_depth[i]) * 100.0 if snow_depth[i] is not None else None,
                     "updated_at": now_iso,
                 }
             )
@@ -271,8 +278,9 @@ def refresh_weather_for_station(station_group: str) -> int:
         raise RuntimeError(f"[{station_group}] Open-Meteo 응답에 유효한 시간대가 없습니다.")
 
     database = get_supabase()
-    database.table("weather_hourly").delete().eq("station_group", station_group).execute()
-    database.table("weather_hourly").insert(records).execute()
+    database.table("weather_hourly").upsert(records, on_conflict="station_group,ts").execute()
+    database.table("weather_hourly").delete().eq("station_group", station_group).lt("ts", to_kst_iso(t_start)).execute()
+    database.table("weather_hourly").delete().eq("station_group", station_group).gt("ts", to_kst_iso(t_end)).execute()
     logger.info(f"[{station_group}] 기상 갱신 완료: {records[0]['ts']} ~ {records[-1]['ts']} ({len(records)}시간)")
     return len(records)
 
@@ -476,8 +484,6 @@ def sync_traffic_for_station(station_group: str, is_startup: bool = False) -> No
 def hourly_scheduled_job() -> None:
     logger.info("=== [정시 스케줄러] 기상 재등록 & 교통량 슬라이딩 갱신 시작 ===")
     refresh_all_weather()
-    from kma_observations import sync_kma_observations
-    sync_kma_observations()
     for group in STATION_CONFIG:
         if SYNC_STATE[group]["status"] == "ready":
             sync_traffic_for_station(group, is_startup=False)
@@ -562,8 +568,6 @@ scheduler = BackgroundScheduler(timezone=KST)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     refresh_all_weather()
-    from kma_observations import sync_kma_observations
-    sync_kma_observations()
 
     for group in STATION_CONFIG:
         threading.Thread(

@@ -34,16 +34,16 @@ def load_inputs(as_of=None):
     import main
     now_limit=pd.Timestamp(main.get_latest_available_traffic_hour()).tz_localize(None)
     if as_of is not None and as_of > now_limit:
-        raise ValueError("기준 시각은 관측 가능한 이전 정시여야 합니다.")
+        raise ValueError("기준 시각은 이용 가능한 이전 정시여야 합니다.")
     end=as_of if as_of is not None else now_limit
     # Include time for a weather reporting delay before origin.
     start=end-pd.Timedelta(hours=576)
     try:
         traffic=main.fetch_hourly_rows("traffic_gangnam_hourly",TRAFFIC,start,end)
-        weather=main.fetch_hourly_rows("weather_observations_hourly",WEATHER,
+        weather=main.fetch_hourly_rows("weather_hourly",WEATHER,
                                       end-pd.Timedelta(hours=72),end,"gangnam")
     except Exception as exc:
-        raise RuntimeError("교통량 또는 실측 기상 테이블을 읽을 수 없습니다.") from exc
+        raise RuntimeError("교통량 또는 Open-Meteo 기상 테이블을 읽을 수 없습니다.") from exc
     traffic=traffic.mask(~traffic.apply(lambda s: s.ge(0) & s.map(math.isfinite)))
     candidates=[as_of] if as_of is not None else sorted(traffic.index.intersection(weather.index),reverse=True)
     for origin in candidates:
@@ -53,7 +53,7 @@ def load_inputs(as_of=None):
         history=traffic.loc[:origin]
         if values is not None and not history.empty and history.index.min() <= origin-pd.Timedelta(hours=504):
             return origin,history,values
-    raise RuntimeError("504시간 D-35 이력과 기준 시각의 유효한 실측 기온·습도·풍속·강수·적설이 필요합니다.")
+    raise RuntimeError("504시간 D-35 이력과 기준 시각의 유효한 기온·습도·풍속·강수·적설이 필요합니다.")
 
 def error(status, code, message):
     return JSONResponse(status_code=status,content={"code":code,"message":message})

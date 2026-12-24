@@ -5,7 +5,6 @@ import pandas as pd
 from fastapi.testclient import TestClient
 import line2_inference as model
 import line2_service as service
-from kma_observations import parse_kma_text
 import main
 
 class Line2Tests(unittest.TestCase):
@@ -55,13 +54,6 @@ class Line2Tests(unittest.TestCase):
             self.assertEqual(client.post("/api/v1/stations/0222/forecasts",json={"target_times":["2026-12-28T12:00:00Z"]}).status_code,422)
         with patch.object(service,"load_inputs",side_effect=RuntimeError("missing")):
             self.assertEqual(client.get("/api/predict/gangnam_line2").status_code,503)
-
-    def test_kma_missing_is_not_zero(self):
-        header="# YYMMDDHHMI STN TA HM WS RN SD_TOT"
-        records=parse_kma_text(header+"\n202612241400 108 -1 50 2 0 0\n202612241500 108 -1 50 2 -9 0",108)
-        self.assertEqual(len(records),1)
-        self.assertEqual(records[0]["snow_cm"],0)
-        self.assertEqual(records[0]["ts"],"2026-12-24T14:00:00+09:00")
 
 if __name__ == "__main__":
     unittest.main()
