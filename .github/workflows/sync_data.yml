@@ -1,11 +1,11 @@
 name: Hourly Weather & Traffic Sync to Supabase
 
 on:
-  # 1) 매시간 02분에 자동 실행 (UTC 기준이지만 매시간 실행이므로 KST와 동일하게 매시 02분 작동)
-  schedule:
-    - cron: '10 * * * *'
-  # 2) GitHub Actions 탭에서 수동으로 즉시 실행 테스트할 수 있는 버튼 활성화
   workflow_dispatch:
+
+concurrency:
+  group: hourly-weather-traffic-sync
+  cancel-in-progress: false
 
 jobs:
   sync:
