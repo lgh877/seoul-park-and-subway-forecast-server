@@ -476,6 +476,8 @@ def sync_traffic_for_station(station_group: str, is_startup: bool = False) -> No
 def hourly_scheduled_job() -> None:
     logger.info("=== [정시 스케줄러] 기상 재등록 & 교통량 슬라이딩 갱신 시작 ===")
     refresh_all_weather()
+    from kma_observations import sync_kma_observations
+    sync_kma_observations()
     for group in STATION_CONFIG:
         if SYNC_STATE[group]["status"] == "ready":
             sync_traffic_for_station(group, is_startup=False)
@@ -560,6 +562,8 @@ scheduler = BackgroundScheduler(timezone=KST)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     refresh_all_weather()
+    from kma_observations import sync_kma_observations
+    sync_kma_observations()
 
     for group in STATION_CONFIG:
         threading.Thread(
@@ -581,6 +585,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="서울 지하철 혼잡도 실시간 데이터 백엔드", lifespan=lifespan)
+
+from line2_service import router as line2_router
+app.include_router(line2_router)
 
 
 @app.get("/api/status")

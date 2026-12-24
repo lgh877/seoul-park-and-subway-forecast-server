@@ -31,4 +31,5 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           SEOUL_API_KEY: ${{ secrets.SEOUL_API_KEY }}
+          KMA_API_KEY: ${{ secrets.KMA_API_KEY }}
         run: python sync_job.py

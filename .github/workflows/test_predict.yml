@@ -11,6 +11,7 @@ on:
           - yeouido_line5
           - yeouido_line9
           - gangnam_shinbundang
+          - gangnam_line2
         default: yeouido_line5
       horizon_hours:
         description: '현재(t0) 기준 몇 시간 이후까지 예측할지 입력 (1~48)'
