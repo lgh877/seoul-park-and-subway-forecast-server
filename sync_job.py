@@ -1,6 +1,7 @@
 import logging
 import os
 from calendar_cleanup import prune_expired_calendars
+from calendar_seed import seed_missing_calendars
 from main import (
     STATION_CONFIG,
     get_supabase,
@@ -22,7 +23,9 @@ def run_once() -> None:
 
     if os.getenv("CALENDAR_SOURCE", "file") == "supabase":
         logger.info("=== [GitHub Actions] 만료 달력 정리 ===")
-        prune_expired_calendars(get_supabase())
+        database = get_supabase()
+        seed_missing_calendars(database)
+        prune_expired_calendars(database)
         logger.info("만료 달력 정리 완료 (직전 연도 및 이후 유지)")
 
     logger.info("=== [GitHub Actions] 모든 동기화 완료 ===")
