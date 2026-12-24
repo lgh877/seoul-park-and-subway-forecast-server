@@ -444,6 +444,7 @@ def sync_traffic_for_station(station_group: str, is_startup: bool = False) -> No
                     if model_to_db.get(model_col) in needed and is_valid_traffic_value(val):
                         row_payload[model_to_db[model_col]] = val
 
+            existing_rows[dt] = row_payload
             batch_records.append(row_payload)
             if all(is_valid_traffic_value(row_payload[c]) for c in columns):
                 done_count += 1
@@ -462,6 +463,24 @@ def sync_traffic_for_station(station_group: str, is_startup: bool = False) -> No
                         t_latest,
                     )
 
+        from traffic_auto_impute import repair_traffic_rows
+
+        def fallback(ts, column):
+            if station_group not in IMPUTERS:
+                IMPUTERS[station_group] = FallbackImputerWrapper(Path(cfg["imputer_path"]))
+            return IMPUTERS[station_group].get_value(pd.Timestamp(ts).tz_localize(None), column)
+
+        repaired, unresolved = repair_traffic_rows(
+            required_hours, existing_rows, cfg["db_to_model_col"], fallback,
+            to_kst_iso(now_kst()),
+        )
+        for offset in range(0, len(repaired), 50):
+            get_supabase().table(table_name).upsert(
+                repaired[offset:offset + 50], on_conflict="ts"
+            ).execute()
+        done_count = total_req - unresolved
+        logger.info("[%s] 자동 결측 보정: %s시간 수정, %s시간 미해결",
+                    station_group, len(repaired), unresolved)
         prune_old_traffic_rows(table_name, t_start)
         # Keep existing API readiness semantics: the model supports missing values.
         remaining = total_req - done_count
