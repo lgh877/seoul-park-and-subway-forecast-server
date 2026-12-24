@@ -18,6 +18,10 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+import asyncio
+from traffic_ui import TrafficSnapshots
+from supabase.lib.client_options import ClientOptions
 from supabase import Client, create_client
 
 from model_inference import (
@@ -588,7 +592,11 @@ scheduler = BackgroundScheduler(timezone=KST)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    refresh_all_weather()
+    ui = TrafficSnapshots(STATION_CONFIG, ui_database, get_latest_available_traffic_hour)
+    app.state.traffic_ui = ui
+    ui_task = asyncio.create_task(ui.run())
+    # Existing startup weather refresh also must not block the UI task.
+    await asyncio.to_thread(refresh_all_weather)
 
     for group in STATION_CONFIG:
         threading.Thread(
@@ -605,11 +613,38 @@ async def lifespan(app: FastAPI):
         replace_existing=True,
     )
     scheduler.start()
-    yield
-    scheduler.shutdown(wait=False)
+    try:
+        yield
+    finally:
+        ui.stop.set()
+        await ui_task
+        scheduler.shutdown(wait=False)
 
 
 app = FastAPI(title="서울 지하철 혼잡도 실시간 데이터 백엔드", lifespan=lifespan)
+
+# Separate client and bounded HTTP timeout for read-only UI queries.
+@cache
+def ui_database():
+    return create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"],
+                         options=ClientOptions(postgrest_client_timeout=10))
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"] + [
+        origin.strip() for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
+        if origin.strip() and origin.strip() != "*"
+    ],
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/api/traffic/latest")
+async def get_latest_ui_traffic():
+    return app.state.traffic_ui.snapshot()
+
 
 from line2_service import router as line2_router
 app.include_router(line2_router)
