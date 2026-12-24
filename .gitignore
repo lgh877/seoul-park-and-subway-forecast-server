@@ -1,5 +1,24 @@
+# API credentials
 .env
+.env.*
+!.env.example
+
+# Python cache
 __pycache__/
-*.pyc
-Data/
-.ipynb_checkpoints/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE settings
+.vscode/
+.idea/
+
+# Logs
+*.log
+
+# Temporary patch files
+*.patch
