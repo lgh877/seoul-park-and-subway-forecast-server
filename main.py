@@ -329,19 +329,37 @@ def fetch_seoul_vol_hour(spot_num: str, target_dt: datetime, timeout: float = 5.
     return {k: sums[k] for k in sums if counts.get(k, 0) > 0}
 
 
-def get_existing_traffic_timestamps(table_name: str, t_start: datetime, t_end: datetime) -> Set[datetime]:
-    res = (
-        get_supabase().table(table_name)
-        .select("ts")
-        .gte("ts", to_kst_iso(t_start))
-        .lte("ts", to_kst_iso(t_end))
-        .execute()
-    )
-    existing = set()
-    for r in res.data or []:
-        dt = datetime.fromisoformat(r["ts"].replace("Z", "+00:00")).astimezone(KST)
-        existing.add(dt.replace(minute=0, second=0, microsecond=0))
+def is_valid_traffic_value(value) -> bool:
+    try:
+        number = float(value)
+        return bool(np.isfinite(number) and number > 0)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def get_existing_traffic_rows(table_name: str, t_start: datetime, t_end: datetime,
+                              columns) -> Dict[datetime, dict]:
+    # Page explicitly so a database row limit cannot hide older records.
+    existing = {}
+    offset = 0
+    while True:
+        res = (get_supabase().table(table_name)
+               .select(",".join(["ts", *columns]))
+               .gte("ts", to_kst_iso(t_start))
+               .lte("ts", to_kst_iso(t_end))
+               .order("ts").range(offset, offset + 199).execute())
+        rows = res.data or []
+        if not rows:
+            break
+        for row in rows:
+            dt = datetime.fromisoformat(row["ts"].replace("Z", "+00:00")).astimezone(KST)
+            existing[dt.replace(minute=0, second=0, microsecond=0)] = row
+        offset += len(rows)
     return existing
+
+
+def get_existing_traffic_timestamps(table_name: str, t_start: datetime, t_end: datetime) -> Set[datetime]:
+    return set(get_existing_traffic_rows(table_name, t_start, t_end, []))
 
 
 def prune_old_traffic_rows(table_name: str, t_start: datetime) -> None:
@@ -365,8 +383,11 @@ def sync_traffic_for_station(station_group: str, is_startup: bool = False) -> No
         required_hours = [t_start + timedelta(hours=i) for i in range(history_hours + 1)]
         total_req = len(required_hours)
 
-        existing_set = get_existing_traffic_timestamps(table_name, t_start, t_latest)
-        missing_hours = [h for h in required_hours if h not in existing_set]
+        columns = list(cfg["db_to_model_col"])
+        existing_rows = get_existing_traffic_rows(table_name, t_start, t_latest, columns)
+        missing_hours = [h for h in required_hours
+                         if any(not is_valid_traffic_value(existing_rows.get(h, {}).get(c))
+                                for c in columns)]
         done_count = total_req - len(missing_hours)
 
         if not missing_hours:
@@ -395,9 +416,14 @@ def sync_traffic_for_station(station_group: str, is_startup: bool = False) -> No
                 "fetched_at": to_kst_iso(now_kst()),
             }
             for db_col in cfg["db_to_model_col"]:
-                row_payload[db_col] = None
+                row_payload[db_col] = existing_rows.get(dt, {}).get(db_col)
 
             for spot in cfg["spots"]:
+                needed = {db_col for model_col, db_col in model_to_db.items()
+                          if model_col.startswith(spot + "_")
+                          and not is_valid_traffic_value(row_payload[db_col])}
+                if not needed:
+                    continue
                 elapsed = time.monotonic() - last_call_time
                 if elapsed < MIN_API_INTERVAL_SEC:
                     time.sleep(MIN_API_INTERVAL_SEC - elapsed)
@@ -405,11 +431,12 @@ def sync_traffic_for_station(station_group: str, is_startup: bool = False) -> No
                 last_call_time = time.monotonic()
                 fetched = fetch_seoul_vol_hour(spot, dt)
                 for model_col, val in fetched.items():
-                    if model_col in model_to_db:
+                    if model_to_db.get(model_col) in needed and is_valid_traffic_value(val):
                         row_payload[model_to_db[model_col]] = val
 
             batch_records.append(row_payload)
-            done_count += 1
+            if all(is_valid_traffic_value(row_payload[c]) for c in columns):
+                done_count += 1
 
             if len(batch_records) >= 10 or idx == len(missing_hours):
                 get_supabase().table(table_name).upsert(batch_records, on_conflict="ts").execute()
@@ -426,8 +453,12 @@ def sync_traffic_for_station(station_group: str, is_startup: bool = False) -> No
                     )
 
         prune_old_traffic_rows(table_name, t_start)
-        update_sync_status(station_group, "ready", total_req, total_req, "서비스 준비 완료", t_latest)
-        logger.info(f"[{station_group}] 교통량 동기화 및 오래된 데이터 정리 완료")
+        # Keep existing API readiness semantics: the model supports missing values.
+        remaining = total_req - done_count
+        message = (f"서비스 준비 완료 (재수집 필요: {remaining}시간)"
+                   if remaining else "서비스 준비 완료")
+        update_sync_status(station_group, "ready", done_count, total_req, message, t_latest)
+        logger.info(f"[{station_group}] 교통량 동기화 완료 | 유효: {done_count}/{total_req}시간 | 재수집 필요: {remaining}시간")
 
     except Exception as e:
         logger.exception(f"[{station_group}] 교통량 동기화 오류: {e}")
