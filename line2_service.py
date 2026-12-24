@@ -56,7 +56,7 @@ def load_inputs(as_of=None):
     raise RuntimeError("504시간 D-35 이력과 기준 시각의 유효한 기온·습도·풍속·강수·적설이 필요합니다.")
 
 def error(status, code, message):
-    return JSONResponse(status_code=status,content={"code":code,"message":message})
+    return JSONResponse(status_code=status,content={"code":code,"message":message,"detail":message})
 
 @router.post("/api/v1/stations/0222/forecasts")
 async def post_line2(request: Request):
@@ -98,5 +98,9 @@ def get_line2(horizon_hours: int=6):
         forecasts=predict(traffic,weather,origin,targets)
     except CalendarUnavailable as exc:
         return error(503,"CALENDAR_UNAVAILABLE",str(exc))
-    return {"station":"gangnam_line2","origin_ts":origin.tz_localize("Asia/Seoul").isoformat(),
+    # Keep the original Korean fields for existing consumers.
+    for row in forecasts:
+        row.update(target_ts=row["예측시각"], boarding_pred=row["승차인원예측"],
+                   alighting_pred=row["하차인원예측"], horizon=f"+{row['예측시차']}h")
+    return {"station":"gangnam_line2","label":"강남역 2호선","notices":[], "origin_ts":origin.tz_localize("Asia/Seoul").isoformat(),
             "forecasts":forecasts}

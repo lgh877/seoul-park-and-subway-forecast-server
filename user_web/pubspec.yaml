@@ -1,0 +1,31 @@
+name: seoul_map
+description: Seoul subway and parking map
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.4.0
+  flutter_map: ^8.2.2
+  latlong2: ^0.9.1
+  web: ^1.1.1
+  pointer_interceptor: ^0.10.1+2
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/
+  fonts:
+    - family: SeoulSans
+      fonts:
+        - asset: fonts/NotoSansKR.ttf
+    - family: TrafficEmoji
+      fonts:
+        - asset: fonts/Car.ttf
+    - family: Roboto
+      fonts:
+        - asset: fonts/NotoSansKR.ttf

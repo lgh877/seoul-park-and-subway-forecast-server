@@ -1,4 +1,4 @@
-supabase
+supabase==2.34.3
 requests
 pandas==3.0.3
 numpy==2.4.6
@@ -7,6 +7,7 @@ scikit-learn==1.9.0
 python-dotenv
 fastapi
 uvicorn
-apscheduler
+apscheduler>=3.10,<4
 lightgbm==4.7.0
 holidays==0.110
+tzdata

@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from functools import cache
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Annotated, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
 import joblib
@@ -16,13 +16,12 @@ import pandas as pd
 import requests
 from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Path as PathParam, Query
 from fastapi.responses import JSONResponse
-from fastapi.middleware.cors import CORSMiddleware
+from web_api import install_web
 import asyncio
 from traffic_ui import TrafficSnapshots
-from supabase.lib.client_options import ClientOptions
-from supabase import Client, create_client
+from supabase import Client, ClientOptions, create_client
 
 from model_inference import (
     STATION_GROUPS,
@@ -82,7 +81,7 @@ STATION_CONFIG = {
         "imputer_path": BASE_DIR / "models" / "traffic_fallback_imputer.joblib",
     },
     "gangnam": {
-        "label": "강남 [신분당선]",
+        "label": "강남 [2호선·신분당선]",
         "input_model": "gangnam_shinbundang",
         "lat": 37.4979,
         "lon": 127.0276,
@@ -630,15 +629,8 @@ def ui_database():
                          options=ClientOptions(postgrest_client_timeout=10))
 
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"] + [
-        origin.strip() for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
-        if origin.strip() and origin.strip() != "*"
-    ],
-    allow_methods=["GET", "POST"],
-    allow_headers=["*"],
-)
+install_web(app, lambda: get_supabase())
+app.state.traffic_ui = TrafficSnapshots(STATION_CONFIG, ui_database, get_latest_available_traffic_hour)
 
 
 @app.get("/api/traffic/latest")
@@ -702,9 +694,7 @@ def get_station_ready_inputs(station_group: str):
     }
 
 
-from typing import Literal
-
-StationChoice = Literal["yeouido_line5", "yeouido_line9", "gangnam_shinbundang", "gangnam_line2"]
+StationChoice = Annotated[str, PathParam(json_schema_extra={"enum": [*STATION_GROUPS, "gangnam_line2"]})]
 
 
 @app.get("/api/predict/{station}")
@@ -712,6 +702,8 @@ def get_station_predictions(station: StationChoice, horizon_hours: int = Query(d
     if station == "gangnam_line2":
         from line2_service import get_line2
         return get_line2(horizon_hours)
+    if station not in STATION_GROUPS:
+        raise HTTPException(404, "등록되지 않은 노선입니다.")
     from calendar_utils import CalendarUnavailable
     try:
         inputs, forecast = load_station_predictions(station, horizon_hours)

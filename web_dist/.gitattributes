@@ -1,0 +1,5 @@
+*.bin binary
+*.otf binary
+*.png binary
+*.ttf binary
+*.wasm binary

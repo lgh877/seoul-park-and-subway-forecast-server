@@ -1,0 +1,576 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:pointer_interceptor/pointer_interceptor.dart';
+
+import 'data.dart';
+import 'traffic.dart';
+import 'traffic_snapshot.dart';
+import 'schematic.dart';
+import 'forecast.dart';
+import 'google_map.dart';
+
+void main() => runApp(
+  MaterialApp(
+    debugShowCheckedModeBanner: false,
+    title: '서울 이동 예측',
+    theme: ThemeData(
+      fontFamily: "SeoulSans",
+      colorScheme: ColorScheme.fromSeed(seedColor: blue, primary: blue),
+      scaffoldBackgroundColor: const Color(0xfff1f5f9),
+      useMaterial3: true,
+    ),
+    home: const Home(),
+  ),
+);
+
+class Home extends StatefulWidget {
+  const Home({super.key});
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> {
+  final map = MapController();
+  List<Road> roads = [];
+  final snapshot = TrafficSnapshot();
+  Map<String, num?> get values => snapshot.values;
+  Map<String, String> get status => snapshot.status;
+  bool active = false;
+  Timer? timer;
+  int selected = -1;
+  bool zoomed = false;
+  final google = GoogleMapController();
+  String provider = googleKey.isEmpty ? 'schematic' : 'google';
+  bool tileError = false;
+  void selectProvider(String value) => setState(() {
+    provider = value;
+    tileError = value == 'google' && googleKey.isEmpty;
+  });
+  void moveTo(LatLng p, double z) {
+    if (provider == 'google') {
+      google.move(p, z);
+    } else {
+      map.move(p, z);
+    }
+  }
+
+  void fitPoints(List<LatLng> pts, CameraFit fallback) {
+    if (provider == 'google') {
+      google.fit(pts);
+    } else {
+      map.fitCamera(fallback);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    rootBundle.loadString('assets/geo.json').then((s) {
+      if (!mounted) return;
+      setState(
+        () => roads = [for (final f in jsonDecode(s)['features']) Road(f)],
+      );
+      refresh();
+      timer = Timer.periodic(const Duration(seconds: 60), (_) => refresh());
+    });
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    map.dispose();
+    super.dispose();
+  }
+
+  Future<void> refresh() async {
+    if (!mounted || active) return;
+    setState(() => active = true);
+    try {
+      final response = await request('/api/traffic/latest');
+      if (!mounted) return;
+      snapshot.apply(response, roads);
+    } catch (e) {
+      if (!mounted) return;
+      debugPrint('Traffic ($base): $e');
+      for (final group in status.keys.toList()) {
+        snapshot.failed(group, '연결 확인');
+      }
+    } finally {
+      if (mounted) setState(() => active = false);
+    }
+  }
+
+  CameraFit fit(bool small) => CameraFit.coordinates(
+    coordinates: [
+      ...points,
+      const LatLng(37.546, 126.902),
+      const LatLng(37.516, 127.033),
+    ],
+    padding: EdgeInsets.fromLTRB(
+      small ? 38 : 96,
+      small ? 100 : 65,
+      small ? 38 : 210,
+      small ? 90 : 76,
+    ),
+  );
+  Future<void> open(int i) async {
+    final p = i == 4 ? 0 : i;
+    void focus(int line) {
+      final index = p == 0 && line == 1 ? 4 : p;
+      setState(() => selected = index);
+      moveTo(points[index], 15);
+    }
+
+    focus(i == 4 ? 1 : 0);
+    google.interactive(false);
+    try {
+      await showDialog(
+        context: context,
+        builder: (_) => Forecast(p, i == 4 ? 1 : 0, focus),
+      );
+    } finally {
+      google.interactive(true);
+    }
+    if (mounted) setState(() => selected = -1);
+  }
+
+  Widget marker(int i, bool compact) {
+    final c = Color(colors[i]);
+    final text = [
+      '강남역 (2호선)',
+      '여의도역 (5·9호선)',
+      '여의도 1주차장',
+      '여의도 3주차장',
+      '강남역 (신분당선)',
+    ][i];
+    return Center(
+      child: Tooltip(
+        message: text,
+        child: Material(
+          color: selected == i ? blue : ink,
+          elevation: 5,
+          shape: StadiumBorder(side: BorderSide(color: c, width: 2.5)),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(40),
+            onTap: () => open(i),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 7 : 12,
+                vertical: 7,
+              ),
+              child: Text(
+                compact ? ['강남 2', '여의도', 'P1', 'P3', '신분당'][i] : text,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> details() async {
+    google.interactive(false);
+    try {
+      await showModalBottomSheet(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (ctx) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * .72,
+            ),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              children: [
+                const Text(
+                  '방향별 교통량',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+                const Text(
+                  '시간당 1,000대 미만 · 2,500대 미만 · 2,500대 이상\n구간을 선택하면 확대됩니다. 회색은 자료 없음입니다.\n저장된 교통량이며 실측·보정 여부는 구분되지 않습니다.',
+                ),
+                for (final r in roads)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      '${r.id}   ${r.info["name"]}  ·  ${status[r.group]}',
+                    ),
+                    subtitle: Column(
+                      children: [
+                        for (final d in r.dirs)
+                          Builder(
+                            builder: (_) {
+                              final v = values['${r.id}_$d'];
+                              return Row(
+                                children: [
+                                  Icon(Icons.circle, size: 10, color: level(v)),
+                                  Expanded(
+                                    child: Text(
+                                      '  $d  ${r.label(d)}',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  ),
+                                  Text(v == null ? '자료 없음' : '${fmt(v)}대/시'),
+                                ],
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      fitPoints(
+                        r.path,
+                        CameraFit.coordinates(
+                          coordinates: r.path,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 68,
+                            vertical: 142,
+                          ),
+                          maxZoom: 16,
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } finally {
+      google.interactive(true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final small = size.width < 720 || size.height < 510;
+    final tiny = size.width < 420;
+    final compact = !zoomed;
+    Widget panel(Widget child) => PointerInterceptor(
+      child: Material(
+        elevation: 4,
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      ),
+    );
+    Widget nav(int i) => SizedBox(
+      width: small ? (size.width - 32) / 4 : 155,
+      child: PointerInterceptor(
+        child: Material(
+          elevation: 3,
+          color: selected == i ? blue : Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: const BorderSide(color: ink, width: 1.5),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => open(i),
+            hoverColor: const Color(0xffdbeafe),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                vertical: small ? 7 : 11,
+                horizontal: 4,
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  children: [
+                    Text(
+                      names[i],
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: selected == i ? Colors.white : ink,
+                      ),
+                    ),
+                    Text(
+                      subs[i],
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: selected == i ? Colors.white : ink,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    void zoom(int n) {
+      if (provider == 'google') {
+        google.zoom(n);
+      } else {
+        map.move(map.camera.center, (map.camera.zoom + n).clamp(9, 18));
+      }
+    }
+
+    return Scaffold(
+      body: SafeArea(
+        child: Stack(
+          children: [
+            if (provider == 'google')
+              GoogleMapView(
+                controller: google,
+                roads: roads,
+                values: values,
+                selected: selected,
+                onTap: (i) {
+                  open(i);
+                },
+                onError: () {
+                  if (!tileError) setState(() => tileError = true);
+                },
+              )
+            else
+              FlutterMap(
+                mapController: map,
+                options: MapOptions(
+                  initialCenter: const LatLng(37.52, 126.966),
+                  initialZoom: 11,
+                  initialCameraFit: fit(small),
+                  minZoom: 9,
+                  maxZoom: 18,
+                  interactionOptions: const InteractionOptions(
+                    flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                  ),
+                  onPositionChanged: (camera, _) {
+                    if ((camera.zoom >= 13) != zoomed)
+                      setState(() => zoomed = camera.zoom >= 13);
+                  },
+                ),
+                children: [
+                  const Schematic(),
+                  Traffic(roads, values),
+                  MarkerLayer(
+                    markers: [
+                      for (int i = 0; i < 5; i++)
+                        Marker(
+                          point: points[i],
+                          width: compact ? 80 : 160,
+                          height: 40,
+                          alignment: [
+                            Alignment.topCenter,
+                            Alignment.bottomCenter,
+                            Alignment.centerRight,
+                            Alignment.topCenter,
+                            Alignment.bottomCenter,
+                          ][i],
+                          child: marker(i, compact),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            Positioned(
+              top: small ? 7 : 18,
+              left: small ? 7 : 18,
+              right: small ? 7 : null,
+              child: panel(
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(width: 12),
+                    const Icon(
+                      Icons.circle,
+                      color: Color(0xff10b981),
+                      size: 11,
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: const Text(
+                          '지하철 승하차 · 한강공원 주차 예측',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: '지도 제공업체 선택',
+                      onSelected: selectProvider,
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'google',
+                          child: Text('Google Maps'),
+                        ),
+                        PopupMenuItem(value: 'schematic', child: Text('모의 지도')),
+                      ],
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Text(
+                          provider == 'google' ? 'Google Maps' : '모의 지도',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Positioned(
+              top: small ? 62 : 18,
+              right: small ? 7 : 18,
+              child: Flex(
+                direction: small ? Axis.horizontal : Axis.vertical,
+                spacing: small ? 6 : 8,
+                children: [for (int i = 0; i < 4; i++) nav(i)],
+              ),
+            ),
+            if (tileError)
+              Positioned(
+                top: small ? 125 : 75,
+                left: 10,
+                right: small ? 10 : 190,
+                child: panel(
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          googleKey.isEmpty
+                              ? 'Google Maps API 키가 없습니다. 실행 설정을 확인하세요.'
+                              : 'Google Maps 로딩 실패 · API 활성화, 결제, 키 제한 및 네트워크 확인',
+                        ),
+                        TextButton(
+                          onPressed: () => selectProvider('schematic'),
+                          child: const Text('모의 지도'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            Positioned(
+              bottom: 45,
+              right: 12,
+              child: panel(
+                Column(
+                  children: [
+                    IconButton(
+                      tooltip: '전체 보기',
+                      onPressed: () => fitPoints([
+                        ...points,
+                        const LatLng(37.546, 126.902),
+                        const LatLng(37.516, 127.033),
+                      ], fit(small)),
+                      icon: const Icon(Icons.center_focus_strong),
+                    ),
+                    IconButton(
+                      tooltip: '확대',
+                      onPressed: () => zoom(1),
+                      icon: const Icon(Icons.add),
+                    ),
+                    IconButton(
+                      tooltip: '축소',
+                      onPressed: () => zoom(-1),
+                      icon: const Icon(Icons.remove),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Positioned(
+              bottom: 45,
+              left: 10,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: size.width - 84),
+                child: panel(
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: InkWell(
+                          onTap: details,
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Text(
+                                        '교통량  ',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      for (int i = 0; i < 3; i++) ...[
+                                        Icon(
+                                          Icons.circle,
+                                          size: 10,
+                                          color: levels[i],
+                                        ),
+                                        Text(
+                                          ' ${["적음", "보통", "많음"][i]}  ',
+                                          style: const TextStyle(fontSize: 12),
+                                        ),
+                                      ],
+                                      const Icon(Icons.expand_less, size: 17),
+                                    ],
+                                  ),
+                                  Text(
+                                    '여의도 ${status["yeouido"]}  ·  강남 ${status["gangnam"]}',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  if (!tiny)
+                                    const Text(
+                                      '구간 보기  ·  확대하면 차량 흐름 표시',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: blue,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '교통량 갱신',
+                        onPressed: !active ? refresh : null,
+                        icon: !active
+                            ? const Icon(Icons.refresh)
+                            : const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

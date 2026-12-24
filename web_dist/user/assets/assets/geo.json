@@ -1,0 +1,228 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "C-06",
+        "name": "서강대교",
+        "group": "yeouido",
+        "stroke": "#7653E8",
+        "directions": [
+          "유입",
+          "유출"
+        ],
+        "start": "서강대교남단",
+        "end": "서강대교북단"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            126.9233,
+            37.5329
+          ],
+          [
+            126.9307,
+            37.5456
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "C-07",
+        "name": "마포대교",
+        "group": "yeouido",
+        "stroke": "#7653E8",
+        "directions": [
+          "유입"
+        ],
+        "start": "마포대교남단",
+        "end": "마포대교북단"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            126.9304,
+            37.5272
+          ],
+          [
+            126.9434,
+            37.5374
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "C-08",
+        "name": "원효대교",
+        "group": "yeouido",
+        "stroke": "#7653E8",
+        "directions": [
+          "유입",
+          "유출"
+        ],
+        "start": "원효대교남단",
+        "end": "원효대교북단"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            126.9395,
+            37.5219
+          ],
+          [
+            126.9515,
+            37.5333
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "D-28",
+        "name": "서울교",
+        "group": "yeouido",
+        "stroke": "#7653E8",
+        "directions": [
+          "유입",
+          "유출"
+        ],
+        "start": "서울교남단",
+        "end": "여의도공원"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            126.9137,
+            37.5153
+          ],
+          [
+            126.9215,
+            37.5215
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "D-41",
+        "name": "노들로",
+        "group": "yeouido",
+        "stroke": "#7653E8",
+        "directions": [
+          "유입",
+          "유출"
+        ],
+        "start": "여의하류IC",
+        "end": "여의2교"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            126.9026,
+            37.5345
+          ],
+          [
+            126.908,
+            37.5254
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "D-35",
+        "name": "강남대로 · 강남역",
+        "group": "gangnam",
+        "stroke": "#7653E8",
+        "directions": [
+          "유입",
+          "유출"
+        ],
+        "start": "뱅뱅사거리",
+        "end": "강남역"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            127.0327,
+            37.4909
+          ],
+          [
+            127.0276,
+            37.49795
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "D-37",
+        "name": "반포대로",
+        "group": "gangnam",
+        "stroke": "#7653E8",
+        "directions": [
+          "유입",
+          "유출"
+        ],
+        "start": "서초역",
+        "end": "서울성모병원"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            127.0079,
+            37.4919
+          ],
+          [
+            127.0039,
+            37.5018
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "D-43",
+        "name": "강남대로 · 신사역",
+        "group": "gangnam",
+        "stroke": "#7653E8",
+        "directions": [
+          "유입",
+          "유출"
+        ],
+        "start": "논현역",
+        "end": "신사역"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            127.0216,
+            37.5111
+          ],
+          [
+            127.0195,
+            37.51635
+          ]
+        ]
+      }
+    }
+  ]
+}

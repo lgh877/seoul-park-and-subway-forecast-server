@@ -10,8 +10,17 @@ KEYS = ('kr_holidays','kr_new_year_day','kr_myeongjeol','kr_myeongjeol_dday','kr
 class CalendarUnavailable(RuntimeError):
     pass
 
+def calendar_source():
+    value = os.getenv('CALENDAR_SOURCE', 'file').strip().lower()
+    if value not in ('file', 'supabase'):
+        raise CalendarUnavailable('CALENDAR_SOURCE는 file 또는 supabase여야 합니다.')
+    return value
+
+def calendar_directory():
+    return Path(os.getenv('CALENDAR_DIR') or ROOT)
+
 def validate_calendar(doc, year):
-    if not isinstance(doc, dict) or type(doc.get('year')) is not int or doc['year'] != year or doc.get('schema_version') != 1 or doc.get('reviewed') is not True:
+    if not isinstance(doc, dict) or type(doc.get('year')) is not int or doc['year'] != year or type(doc.get('schema_version')) is not int or doc.get('schema_version') != 1 or doc.get('reviewed') is not True:
         raise ValueError('연도/schema_version/reviewed 확인 필요')
     def dates(values):
         if not isinstance(values, list):
@@ -23,6 +32,8 @@ def validate_calendar(doc, year):
                 raise ValueError(f'날짜 형식, 연도 또는 중복 오류: {value}')
             result.add(value)
         return result
+    if not isinstance(doc.get('holidays'), list) or any(not isinstance(x, dict) for x in doc['holidays']):
+        raise ValueError('holidays에는 date와 name을 가진 객체를 입력하세요.')
     holidays = dates([x['date'] for x in doc['holidays']])
     if any(not isinstance(x['name'], str) or not x['name'].strip() for x in doc['holidays']):
         raise ValueError('공휴일 명칭 필요')
@@ -31,7 +42,7 @@ def validate_calendar(doc, year):
         raise ValueError('신정 누락')
     festival = set(new_year); dday = set(new_year); prev=set(); nxt=set(); lunar=set()
     festivals=doc['festivals']
-    if len(festivals)!=2 or {x['kind'] for x in festivals} != {'seollal','chuseok'}:
+    if not isinstance(festivals, list) or len(festivals)!=2 or {x['kind'] for x in festivals} != {'seollal','chuseok'}:
         raise ValueError('설날 및 추석 각각 하나 필요')
     for item in festivals:
         center = next(iter(dates([item['main_date']])))
@@ -49,15 +60,15 @@ def validate_calendar(doc, year):
     return dict(zip(KEYS,(holidays,new_year,festival,dday,prev,nxt,retail))), line2_lunar
 
 def read_year(year, *, line2=False):
-    if os.getenv('CALENDAR_SOURCE', 'file') == 'supabase':
+    if calendar_source() == 'supabase':
         try:
             from main import get_supabase
             rows = get_supabase().table('annual_calendars').select('document').eq('year', year).execute().data
             if rows:
                 return validate_calendar(rows[0]['document'], year)
         except Exception as exc:
-            raise CalendarUnavailable(f'{year}년 DB 달력 조회/검증 실패: {exc}') from exc
-    path=Path(os.getenv('CALENDAR_DIR', str(ROOT))) / f'{year}.json'
+            raise CalendarUnavailable(f'{year}년 DB 달력 조회/검증 실패 · annual_calendars와 서버 권한을 확인하세요.') from exc
+    path=calendar_directory() / f'{year}.json'
     if not path.exists() and line2:
         path = ROOT / f"line2_seed_{year}.json"
     if not path.exists():
