@@ -81,7 +81,6 @@ async def post_line2(request: Request):
     predictions=predict(traffic,weather,origin,sorted(times))
     return {"station_id":"0222","as_of":origin.tz_localize("Asia/Seoul").isoformat(),"predictions":predictions}
 
-@router.get("/api/predict/gangnam_line2")
 def get_line2(horizon_hours: int=6):
     if not 1 <= horizon_hours <= 48:
         return error(422,"TARGET_OUT_OF_RANGE","horizon_hours는 1~48이어야 합니다.")
