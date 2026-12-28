@@ -54,12 +54,35 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 
 ## 재빌드와 테스트
 
-포함된 배포본은 Google Maps 키 없이 모의 지도로 시작합니다. 기존 Google Maps 기능을 사용하려면 브라우저용 키의 허용 주소를 설정하고 아래와 같이 다시 빌드한 뒤 서버를 재시작하세요. 사용자 웹 빌드에만 키가 포함됩니다. 배포본 커밋 시 키 노출에 주의하세요.
+### Google Maps 설정과 기존 배포본 교체
+
+사용자 웹은 시작할 때 공통 API 주소의 `GET /api/config/maps`를 비동기로 호출합니다.
+FastAPI는 공개용 `browserKey` 한 항목만 반환하고 응답 캐시를 금지합니다.
+키가 없거나 연결이 실패하면 모의 지도를 유지합니다. 메뉴에서 Google Maps를 선택하면 설정을 다시 요청할 수 있습니다.
+키가 브라우저의 네트워크 탭과 Google 요청에 표시되므로 서버 전용 키를 넣지 마세요.
+
+1. 노출된 키는 비활성 상태로 유지하고 이전 사용량을 확인합니다.
+2. Google Cloud에서 새 웹 전용 키에 웹사이트 제한과 Maps JavaScript API 제한을 함께 적용합니다.
+   운영용은 실제 서비스 도메인만 허용합니다. 개발용 키에는 사용하는 주소만 등록합니다.
+   예를 들어 BAT 실행은 `http://127.0.0.1:8000/*`, Flutter 개발은 `http://localhost:5173/*`입니다.
+3. 기존 루트 `.env`에 `GOOGLE_MAPS_BROWSER_KEY=발급받은_웹_전용_키` 한 줄을 추가합니다.
+   기존 서버 설정을 보존하고 이 파일은 커밋하지 않습니다. 이전 GOOGLE_MAPS_API_KEY 변수는 사용하지 않습니다.
+4. 서버를 중지하고 최초 전환 시 다음 명령을 순서대로 실행합니다. 실패하면 배포를 중단합니다.
 
 ```powershell
-$env:GOOGLE_MAPS_API_KEY="브라우저용_지도_키"
-python build_web.py
+python build_web.py --user-only
+python build_web.py --check --user-only
+.\start_server.bat
 ```
+
+기존 저장소는 배포본을 추적합니다. 재빌드 후 검사한 `web_dist/user` 변경분도 소스와 함께 반영하세요.
+이 패치는 기존 키를 다시 담지 않도록 생성된 파일의 diff를 제외했습니다. 과거 Git 이력은 유지됩니다.
+브라우저에서 강력 새로고침하고 이전 CDN 캐시가 있다면 삭제하세요.
+이후 키 교체 시에는 .env 수정 후 BAT 재시작과 페이지 새로고침으로 반영됩니다.
+
+빌드 시 복사 전에, 서버 시작 시 사용자 웹 마운트 전에 Google 키 문자열 형식과 .env 파일을 검사합니다.
+검출되면 해당 사용자 웹은 HTTP 503을 반환합니다. 이 검사는 모든 종류의 비밀을 탐지하지는 않습니다.
+두 웹의 전체 빌드는 `python build_web.py`, 전체 검사는 `python build_web.py --check`입니다.
 
 Flutter 3.50.4, Dart 3.14.4로 빌드했습니다. `user_web`과 `admin_web`에서 개별 개발 서버를 띄울 경우 각각 `flutter run -d chrome --web-hostname localhost --web-port 5173`과 `flutter run -d chrome --web-hostname localhost --web-port 5174`를 사용하세요. 개발 서버의 기본 API는 http://127.0.0.1:8000 입니다. 필요하면 `--dart-define=API_BASE_URL=...`로 지정합니다. 사용자용 추가 출처는 `CORS_ALLOWED_ORIGINS` 또는 `WEB_ORIGINS`에 쉼표로 구분합니다.
 

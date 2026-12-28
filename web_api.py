@@ -9,9 +9,10 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from web_bundle_check import UnsafeBundle, check_bundle
 from calendar_utils import calendar_directory, calendar_source, validate_calendar
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,13 @@ def install_web(app: FastAPI, database, dist=DIST):
                        if v.strip().rstrip("/") not in ("", "*"))
     app.add_middleware(CORSMiddleware, allow_origins=sorted(origins),
                        allow_methods=["GET", "POST", "PUT"], allow_headers=["*"])
+
+    @app.get("/api/config/maps")
+    def maps_config():
+        # Public by design. Never forward server credentials or the full environment.
+        key = os.getenv("GOOGLE_MAPS_BROWSER_KEY", "").strip()
+        return JSONResponse({"browserKey": key or None},
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/api/admin/calendars/{year}")
     def get_calendar(year: int, request: Request):
@@ -109,4 +117,15 @@ def install_web(app: FastAPI, database, dist=DIST):
     for name in ("user", "admin"):
         path = dist / name
         if (path / "index.html").is_file():
+            if name == "user" and (path / "main.dart.js").is_file():
+                try:
+                    check_bundle(path)
+                except UnsafeBundle as exc:
+                    logger.error("%s", exc)
+
+                    @app.get("/user/{resource:path}", include_in_schema=False)
+                    def rebuild_required(resource: str):
+                        raise HTTPException(503, "사용자 웹을 다시 빌드하세요. python build_web.py --user-only")
+
+                    continue
             app.mount("/" + name, StaticFiles(directory=path, html=True), name=name)

@@ -5,7 +5,6 @@ import 'package:web/web.dart' as web;
 import 'package:latlong2/latlong.dart';
 import 'data.dart';
 
-const googleKey = String.fromEnvironment('GOOGLE_MAPS_API_KEY');
 @JS('seoulGoogle.create')
 external JSObject _create(
   web.HTMLElement element,
@@ -52,6 +51,7 @@ class GoogleMapController {
 Map<String, double> _point(LatLng p) => {'lat': p.latitude, 'lng': p.longitude};
 
 class GoogleMapView extends StatefulWidget {
+  final String browserKey;
   final GoogleMapController controller;
   final List<Road> roads;
   final Map<String, num?> values;
@@ -60,6 +60,7 @@ class GoogleMapView extends StatefulWidget {
   final VoidCallback onError;
   const GoogleMapView({
     super.key,
+    required this.browserKey,
     required this.controller,
     required this.roads,
     required this.values,
@@ -127,7 +128,7 @@ class _GoogleMapViewState extends State<GoogleMapView> {
       el.style.height = '100%';
       final h = _create(
         el,
-        googleKey.toJS,
+        widget.browserKey.toJS,
         ((JSNumber i) {
           if (mounted) widget.onTap(i.toDartInt);
         }).toJS,

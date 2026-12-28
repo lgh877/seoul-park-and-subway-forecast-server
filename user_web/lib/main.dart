@@ -45,12 +45,41 @@ class _HomeState extends State<Home> {
   int selected = -1;
   bool zoomed = false;
   final google = GoogleMapController();
-  String provider = googleKey.isEmpty ? 'schematic' : 'google';
+  String provider = 'schematic';
+  String googleKey = '';
   bool tileError = false;
-  void selectProvider(String value) => setState(() {
-    provider = value;
-    tileError = value == 'google' && googleKey.isEmpty;
-  });
+  int mapSelection = 0;
+
+  void selectProvider(String value) {
+    final selection = ++mapSelection;
+    if (value == 'google' && googleKey.isEmpty) {
+      unawaited(loadMapsConfig(selection, explicit: true));
+      return;
+    }
+    setState(() {
+      provider = value;
+      tileError = false;
+    });
+  }
+
+  Future<void> loadMapsConfig(int selection, {bool explicit = false}) async {
+    String key = '';
+    try {
+      final config = await request('/api/config/maps')
+          .timeout(const Duration(seconds: 8));
+      final value = config['browserKey'];
+      if (value is String) key = value.trim();
+    } catch (_) {
+      // Keep the schematic map available while the backend is offline.
+    }
+    if (!mounted || selection != mapSelection) return;
+    setState(() {
+      googleKey = key;
+      provider = key.isEmpty ? 'schematic' : 'google';
+      tileError = explicit && key.isEmpty;
+    });
+  }
+
   void moveTo(LatLng p, double z) {
     if (provider == 'google') {
       google.move(p, z);
@@ -70,6 +99,7 @@ class _HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
+    unawaited(loadMapsConfig(mapSelection));
     rootBundle.loadString('assets/geo.json').then((s) {
       if (!mounted) return;
       setState(
@@ -329,6 +359,7 @@ class _HomeState extends State<Home> {
           children: [
             if (provider == 'google')
               GoogleMapView(
+                browserKey: googleKey,
                 controller: google,
                 roads: roads,
                 values: values,
@@ -337,7 +368,12 @@ class _HomeState extends State<Home> {
                   open(i);
                 },
                 onError: () {
-                  if (!tileError) setState(() => tileError = true);
+                  if (mounted && provider == 'google') {
+                    setState(() {
+                      provider = 'schematic';
+                      tileError = true;
+                    });
+                  }
                 },
               )
             else
@@ -451,12 +487,12 @@ class _HomeState extends State<Home> {
                       children: [
                         Text(
                           googleKey.isEmpty
-                              ? 'Google Maps API 키가 없습니다. 실행 설정을 확인하세요.'
+                              ? '지도 설정을 가져오지 못했습니다. 서버 연결과 브라우저 키를 확인하세요.'
                               : 'Google Maps 로딩 실패 · API 활성화, 결제, 키 제한 및 네트워크 확인',
                         ),
                         TextButton(
                           onPressed: () => selectProvider('schematic'),
-                          child: const Text('모의 지도'),
+                          child: const Text('닫기'),
                         ),
                       ],
                     ),
