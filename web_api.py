@@ -2,11 +2,13 @@
 import json
 import logging
 import os
+import re
 import tempfile
 from datetime import datetime, timezone
 from ipaddress import ip_address
 from pathlib import Path
 
+from starlette.datastructures import MutableHeaders
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -32,22 +34,69 @@ def _write_file(year, doc):
             tmp.unlink(missing_ok=True)
 
 
-def _check_editor(request, year):
-    # CORS alone cannot prevent writes from non-browser clients.
-    try:
-        local = request.client and ip_address(request.client.host).is_loopback
-    except ValueError:
-        local = False
-    origin = request.headers.get("origin")
-    same_local = (request.url.hostname in {"localhost", "127.0.0.1", "::1"}
-                  and origin == f"{request.url.scheme}://{request.url.netloc}")
-    if not local or (origin and not same_local and origin not in ADMIN_DEV):
-        raise HTTPException(403, "관리자 달력은 서버 PC의 로컬 주소에서만 사용할 수 있습니다.")
+def _check_year(year):
     if not 1900 <= year <= 2200:
         raise HTTPException(422, "연도는 1900~2200 범위여야 합니다.")
 
 
 ADMIN_DEV = {"http://localhost:5174", "http://127.0.0.1:5174"}
+
+
+class LocalManagement:
+    """Protect static assets and FastAPI's built-in routes before routing."""
+    def __init__(self, app, paths):
+        self.app = app
+        self.paths = tuple(path.rstrip("/") for path in paths if path)
+
+    @staticmethod
+    def direct(request):
+        try:
+            if not request.client or not ip_address(request.client.host).is_loopback:
+                return False
+        except ValueError:
+            return False
+        headers = request.headers
+        hosts = headers.getlist("host")
+        if len(hosts) != 1 or not re.fullmatch(
+            r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", hosts[0], re.I
+        ):
+            return False
+        # cloudflared can connect from loopback even for remote callers.
+        if any(k.startswith(("cf-", "x-forwarded-")) or
+               k in {"forwarded", "via", "x-real-ip"} for k in headers):
+            return False
+        origins = headers.getlist("origin")
+        if not origins:
+            return True
+        allowed = {f"{request.scope['scheme']}://{hosts[0]}"}
+        if request.scope["path"].startswith("/api/admin/"):
+            allowed.update(ADMIN_DEV)
+            if request.method == "OPTIONS":
+                allowed.update({"http://127.0.0.1:5173", "http://localhost:5173"})
+        return len(origins) == 1 and origins[0] in allowed
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope["path"]
+            root = scope.get("root_path", "").rstrip("/")
+            if root and path.startswith(root + "/"):
+                path = path[len(root):]
+            if any(path == p or path.startswith(p + "/") for p in self.paths):
+                if not self.direct(Request(scope)):
+                    response = JSONResponse(
+                        {"detail": "서버 PC에서 로컬 주소로 직접 접속하세요."},
+                        status_code=403, headers={"Cache-Control": "no-store"},
+                    )
+                    return await response(scope, receive, send)
+                original = send
+
+                async def no_store(message):
+                    if message["type"] == "http.response.start":
+                        MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+                    await original(message)
+
+                send = no_store
+        await self.app(scope, receive, send)
 
 
 def install_web(app: FastAPI, database, dist=DIST):
@@ -58,6 +107,11 @@ def install_web(app: FastAPI, database, dist=DIST):
     app.add_middleware(CORSMiddleware, allow_origins=sorted(origins),
                        allow_methods=["GET", "POST", "PUT"], allow_headers=["*"])
 
+    app.add_middleware(LocalManagement, paths=(
+        "/admin", "/api/admin", app.docs_url, app.redoc_url,
+        app.openapi_url, app.swagger_ui_oauth2_redirect_url,
+    ))
+
     @app.get("/api/config/maps")
     def maps_config():
         # Public by design. Never forward server credentials or the full environment.
@@ -66,8 +120,8 @@ def install_web(app: FastAPI, database, dist=DIST):
                             headers={"Cache-Control": "no-store"})
 
     @app.get("/api/admin/calendars/{year}")
-    def get_calendar(year: int, request: Request):
-        _check_editor(request, year)
+    def get_calendar(year: int):
+        _check_year(year)
         try:
             source = calendar_source()
             if source == "supabase":
@@ -86,8 +140,8 @@ def install_web(app: FastAPI, database, dist=DIST):
         return {"year": year, "document": doc, "source": source}
 
     @app.put("/api/admin/calendars/{year}")
-    def save_calendar(year: int, body: dict, request: Request):
-        _check_editor(request, year)
+    def save_calendar(year: int, body: dict):
+        _check_year(year)
         try:
             validate_calendar(body, year)
             if len(json.dumps(body, ensure_ascii=False, allow_nan=False).encode()) > 1_000_000:

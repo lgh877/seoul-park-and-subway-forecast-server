@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'data.dart';
 
@@ -58,9 +60,16 @@ class _ForecastState extends State<Forecast> {
       if (n >= 0 && n < count) change(n);
     }
 
+    double dx = 0;
     return GestureDetector(
+      dragStartBehavior: DragStartBehavior.down,
+      onHorizontalDragStart: (_) => dx = 0,
+      onHorizontalDragUpdate: (e) => dx += e.delta.dx,
       onHorizontalDragEnd: (e) {
-        if (e.primaryVelocity != 0) go(i + (e.primaryVelocity! < 0 ? 1 : -1));
+        final speed = e.primaryVelocity ?? 0;
+        if (dx.abs() >= 32 || speed.abs() >= 250) {
+          go(i + ((dx.abs() >= 32 ? dx : speed) < 0 ? 1 : -1));
+        }
       },
       behavior: HitTestBehavior.opaque,
       child: Column(
@@ -74,7 +83,10 @@ class _ForecastState extends State<Forecast> {
                 ),
               Expanded(
                 child: Center(
-                  child: FittedBox(fit: BoxFit.scaleDown, child: child),
+                  child: _Slide(
+                    i,
+                    FittedBox(fit: BoxFit.scaleDown, child: child),
+                  ),
                 ),
               ),
               if (count > 1)
@@ -93,7 +105,8 @@ class _ForecastState extends State<Forecast> {
                     onTap: () => go(j),
                     child: Padding(
                       padding: const EdgeInsets.all(6),
-                      child: Container(
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 190),
                         width: j == i ? 18 : 7,
                         height: 7,
                         decoration: BoxDecoration(
@@ -110,28 +123,9 @@ class _ForecastState extends State<Forecast> {
     );
   }
 
-  Widget pick(int v, ValueChanged<int> change) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8),
-    decoration: BoxDecoration(
-      color: const Color(0xffeff6ff),
-      borderRadius: BorderRadius.circular(9),
-    ),
-    child: DropdownButton<int>(
-      value: v,
-      underline: const SizedBox(),
-      style: const TextStyle(
-        fontSize: 17,
-        fontFamily: 'SeoulSans',
-        color: blue,
-        fontWeight: FontWeight.bold,
-      ),
-      items: [
-        for (int j = 1; j <= limit; j++)
-          DropdownMenuItem(value: j, child: Text('$j')),
-      ],
-      onChanged: (n) => setState(() => change(n!)),
-    ),
-  );
+  Widget pick(int v, ValueChanged<int> change) =>
+      _Hour(v, limit, (n) => setState(() => change(n)));
+
   Widget metric(String label, num value, Color color) => Expanded(
     child: Column(
       children: [
@@ -187,14 +181,17 @@ class _ForecastState extends State<Forecast> {
             ),
           ] else ...[
             Chart(slice, park ? '주차 가능' : '승차', park ? null : '하차'),
-            ExpansionTile(
-              title: const Text('시간별 수치'),
-              children: [
-                for (final r in slice)
-                  Text(
-                    '${stamp(r.date)}   ${fmt(r.a)}${park ? "대" : "명  /  ${fmt(r.b)}명"}',
-                  ),
-              ],
+            Material(
+              color: Colors.transparent,
+              child: ExpansionTile(
+                title: const Text('시간별 수치'),
+                children: [
+                  for (final r in slice)
+                    Text(
+                      '${stamp(r.date)}   ${fmt(r.a)}${park ? "대" : "명  /  ${fmt(r.b)}명"}',
+                    ),
+                ],
+              ),
             ),
           ],
           if (!park)
@@ -314,7 +311,9 @@ class _ForecastState extends State<Forecast> {
                     ],
                   ),
                   Text(
-                    mode == 0 ? '옆으로 밀어 구간 추이 그래프 보기' : '옆으로 밀어 단일 시간 보기',
+                    mode == 0
+                        ? '↕ 시간 조절  ·  ← 구간 추이 보기'
+                        : '↕ 시간 조절  ·  → 단일 시간 보기',
                     style: const TextStyle(fontSize: 11, color: Colors.black54),
                   ),
                 ],
@@ -353,7 +352,12 @@ class _ForecastState extends State<Forecast> {
                       ),
                     ],
                   );
-                return results(s.data!);
+                return AnimatedSize(
+                  duration: const Duration(milliseconds: 210),
+                  curve: Curves.easeOut,
+                  alignment: Alignment.topCenter,
+                  child: results(s.data!),
+                );
               },
             ),
           ],
@@ -363,35 +367,322 @@ class _ForecastState extends State<Forecast> {
   );
 }
 
-class Chart extends StatelessWidget {
+class _Slide extends StatefulWidget {
+  final int index;
+  final Widget child;
+  final bool vertical;
+  const _Slide(this.index, this.child, {this.vertical = false});
+  @override
+  State<_Slide> createState() => _SlideState();
+}
+
+class _SlideState extends State<_Slide> {
+  double direction = 1;
+  @override
+  void didUpdateWidget(_Slide old) {
+    super.didUpdateWidget(old);
+    if (old.index != widget.index) {
+      direction = widget.index > old.index ? 1 : -1;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    child: AnimatedSwitcher(
+      duration: const Duration(milliseconds: 190),
+      switchInCurve: Curves.easeOut,
+      switchOutCurve: Curves.easeIn,
+      transitionBuilder: (child, animation) => AnimatedBuilder(
+        animation: animation,
+        child: child,
+        builder: (_, content) {
+          final outgoing = animation.status == AnimationStatus.reverse;
+          final d = (1 - animation.value) * direction * (outgoing ? -1 : 1);
+          return IgnorePointer(
+            ignoring: outgoing,
+            child: FractionalTranslation(
+              translation: widget.vertical ? Offset(0, d) : Offset(.28 * d, 0),
+              child: Opacity(opacity: animation.value, child: content),
+            ),
+          );
+        },
+      ),
+      child: KeyedSubtree(key: ValueKey(widget.index), child: widget.child),
+    ),
+  );
+}
+
+class _Hour extends StatefulWidget {
+  final int value, limit;
+  final ValueChanged<int> change;
+  const _Hour(this.value, this.limit, this.change);
+
+  @override
+  State<_Hour> createState() => _HourState();
+}
+
+class _HourState extends State<_Hour> {
+  double distance = 0;
+  late int current;
+
+  void drag(DragUpdateDetails details) {
+    distance -= details.delta.dy;
+    final steps = (distance / 22).truncate();
+    if (steps == 0) return;
+    distance -= steps * 22;
+    final next = (current + steps).clamp(1, widget.limit).toInt();
+    if (next != current) widget.change(current = next);
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    dragStartBehavior: DragStartBehavior.down,
+    onVerticalDragStart: (_) {
+      current = widget.value;
+      distance = 0;
+    },
+    onVerticalDragUpdate: drag,
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xffeff6ff),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Stack(
+        alignment: Alignment.centerLeft,
+        children: [
+          IgnorePointer(
+            child: ExcludeSemantics(
+              child: SizedBox(
+                width: 25,
+                child: _Slide(
+                  widget.value,
+                  Text(
+                    '${widget.value}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      color: blue,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  vertical: true,
+                ),
+              ),
+            ),
+          ),
+          DropdownButton<int>(
+            value: widget.value,
+            underline: const SizedBox(),
+            style: const TextStyle(
+              fontSize: 17,
+              fontFamily: 'SeoulSans',
+              color: blue,
+              fontWeight: FontWeight.bold,
+            ),
+            selectedItemBuilder: (_) => [
+              for (int j = 1; j <= widget.limit; j++)
+                Semantics(label: '$j시간 뒤', child: const SizedBox(width: 25)),
+            ],
+            items: [
+              for (int j = 1; j <= widget.limit; j++)
+                DropdownMenuItem(value: j, child: Text('$j')),
+            ],
+            onChanged: (n) {
+              if (n != null) widget.change(n);
+            },
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class Chart extends StatefulWidget {
   final List<Reading> rows;
   final String first;
   final String? second;
   const Chart(this.rows, this.first, this.second, {super.key});
+
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      Wrap(
-        spacing: 16,
-        children: [
-          Text('● $first', style: const TextStyle(color: blue)),
-          if (second != null)
-            Text('● $second', style: const TextStyle(color: green)),
+  State<Chart> createState() => _ChartState();
+}
+
+class _ChartState extends State<Chart> with SingleTickerProviderStateMixin {
+  static const double decay = 0.6931471805599453; // ln(2), per second
+  static const double absoluteDecay = 0.15; // hours/s²
+  late final Ticker inertia = createTicker(tickInertia);
+  Duration previousTick = Duration.zero;
+  double velocity = 0;
+  bool touch = false;
+
+  void stopInertia() {
+    if (inertia.isActive) inertia.stop();
+    velocity = 0;
+    previousTick = Duration.zero;
+  }
+
+  void tickInertia(Duration elapsed) {
+    final dt = (elapsed - previousTick).inMicroseconds / 1000000;
+    previousTick = elapsed;
+    if (dt <= 0) return;
+    final speed = velocity.abs();
+    final direction = velocity.sign;
+    final bias = absoluteDecay / decay;
+    final duration = math.min(dt, math.log(1 + speed / bias) / decay);
+    final factor = math.exp(-decay * duration);
+    final distance = (speed + bias) * (1 - factor) / decay - bias * duration;
+    final next = (left + direction * distance).clamp(0.0, extent - span).toDouble();
+    setState(() => left = next);
+    velocity = direction * math.max(0.0, (speed + bias) * factor - bias);
+    if (duration < dt || velocity.abs() < .001 || next == 0 || next == extent - span) {
+      stopInertia();
+    }
+  }
+
+  @override
+  void dispose() {
+    inertia.dispose();
+    super.dispose();
+  }
+
+  double get extent => (widget.rows.length - 1).toDouble();
+  double get minimum => math.min(6.0, extent);
+  double left = 0;
+  late double span = extent;
+  double anchor = 0, initialSpan = 0;
+
+  @override
+  void didUpdateWidget(Chart old) {
+    super.didUpdateWidget(old);
+    if (old.rows.length != widget.rows.length ||
+        old.rows.first.date != widget.rows.first.date) {
+      stopInertia();
+      left = 0;
+      span = extent;
+    }
+  }
+
+  void view(double width, double focus, double fraction) {
+    stopInertia();
+    setState(() {
+      span = width.clamp(minimum, extent).toDouble();
+      left = (focus - fraction * span).clamp(0.0, extent - span).toDouble();
+    });
+  }
+
+  void zoom(double factor) => view(span * factor, left + span / 2, .5);
+
+  @override
+  Widget build(BuildContext context) {
+    final from = widget.rows.first.date;
+    String at(double offset) {
+      final time = from.add(Duration(minutes: (offset * 60).round()));
+      return "${time.day}일 ${time.hour}:${time.minute.toString().padLeft(2, '0')}";
+    }
+
+    return Column(
+      children: [
+        Wrap(
+          spacing: 16,
+          children: [
+            Text('● ${widget.first}', style: const TextStyle(color: blue)),
+            if (widget.second != null)
+              Text('● ${widget.second}', style: const TextStyle(color: green)),
+          ],
+        ),
+        if (extent > minimum) ...[
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                tooltip: '축소',
+                icon: const Icon(Icons.zoom_out),
+                onPressed: span < extent ? () => zoom(2) : null,
+              ),
+              Text(
+                '${span.toStringAsFixed(span == span.round() ? 0 : 1)}시간',
+                style: bold,
+              ),
+              IconButton(
+                tooltip: '확대',
+                icon: const Icon(Icons.zoom_in),
+                onPressed: span > minimum ? () => zoom(.5) : null,
+              ),
+              TextButton(
+                onPressed: span < extent ? () => view(extent, 0, 0) : null,
+                child: const Text('전체'),
+              ),
+            ],
+          ),
+          Text(
+            '${at(left)} ~ ${at(left + span)}',
+            style: const TextStyle(fontSize: 12, color: blue),
+          ),
         ],
-      ),
-      SizedBox(
-        height: 186,
-        width: double.infinity,
-        child: CustomPaint(painter: Plot(rows, second != null)),
-      ),
-    ],
-  );
+        SizedBox(
+          height: 186,
+          width: double.infinity,
+          child: LayoutBuilder(
+            builder: (_, size) {
+              double fraction(Offset p) =>
+                  (p.dx - 44) / math.max(1.0, size.maxWidth - 62);
+              final plot = CustomPaint(
+                painter: Plot(widget.rows, widget.second != null, left, span),
+              );
+              if (extent <= minimum) return plot;
+              return Listener(
+                onPointerDown: (event) {
+                  stopInertia();
+                  touch = event.kind == PointerDeviceKind.touch;
+                },
+                child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onScaleStart: (d) {
+                  initialSpan = span;
+                  anchor = left + span * fraction(d.localFocalPoint);
+                },
+                onScaleUpdate: (d) {
+                  if (d.scale > 0)
+                    view(
+                      initialSpan / d.scale,
+                      anchor,
+                      fraction(d.localFocalPoint),
+                    );
+                },
+                onScaleEnd: (d) {
+                  if (!touch || span >= extent) return;
+                  final speed = -d.velocity.pixelsPerSecond.dx * span /
+                      math.max(1.0, size.maxWidth - 62);
+                  if (!speed.isFinite || speed.abs() < .05) return;
+                  if ((left <= 0 && speed < 0) ||
+                      (left >= extent - span && speed > 0)) return;
+                  stopInertia();
+                  velocity = speed;
+                  inertia.start();
+                },
+                child: plot,
+                ),
+              );
+            },
+          ),
+        ),
+        if (extent > minimum)
+          const Text(
+            '두 손가락 또는 돋보기로 확대 · 좌우로 끌어 이동',
+            style: TextStyle(fontSize: 11, color: Colors.black54),
+          ),
+      ],
+    );
+  }
 }
 
 class Plot extends CustomPainter {
   final List<Reading> rows;
   final bool both;
-  Plot(this.rows, this.both);
+  final double left, span;
+  Plot(this.rows, this.both, this.left, this.span);
   @override
   void paint(Canvas c, Size s) {
     final max = rows.fold<num>(1, (a, r) => math.max(a, math.max(r.a, r.b)));
@@ -419,6 +710,20 @@ class Plot extends CustomPainter {
         Paint()..color = Colors.black12,
       );
     }
+    double xAt(int i) => 44 + w * (span == 0 ? .5 : (i - left) / span);
+    final ticks = math.max(1, (w / 62).floor());
+    final stride = math.max(1, (span / ticks).ceil());
+    for (
+      int i = left.ceil();
+      i <= (left + span).floor() && i < rows.length;
+      i++
+    ) {
+      if (i % stride != 0) continue;
+      final date = rows[i].date;
+      label('${date.day}일 ${date.hour}시', xAt(i) - 18, h + 17);
+    }
+    c.save();
+    c.clipRect(Rect.fromLTRB(41, 0, 47 + w, h + 15));
     for (int j = 0; j < (both ? 2 : 1); j++) {
       final p = Paint()
         ..color = j == 0 ? blue : green
@@ -426,15 +731,14 @@ class Plot extends CustomPainter {
       Offset? last;
       for (int i = 0; i < rows.length; i++) {
         final r = rows[i];
-        final x = 44 + w * (rows.length == 1 ? 0.5 : i / (rows.length - 1));
+        final x = xAt(i);
         final o = Offset(x, 10 + h * (1 - (j == 0 ? r.a : r.b) / max));
         if (last != null) c.drawLine(last, o, p);
-        if (rows.length < 25) c.drawCircle(o, 3, p);
-        if (j == 0 && i % math.max(1, (rows.length / 4).ceil()) == 0)
-          label('${r.date.day}일 ${r.date.hour}시', x - 18, h + 17);
+        if (span < 24) c.drawCircle(o, 3, p);
         last = o;
       }
     }
+    c.restore();
   }
 
   @override

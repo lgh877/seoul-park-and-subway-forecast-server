@@ -26,7 +26,7 @@ class MapsRuntimeTests(unittest.TestCase):
     def client(self):
         app = FastAPI()
         install_web(app, lambda: self.fail("unexpected DB access"), self.root)
-        return TestClient(app)
+        return TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 4321))
 
     def test_public_config(self):
         with patch.dict(os.environ, {"GOOGLE_MAPS_BROWSER_KEY": " public ",

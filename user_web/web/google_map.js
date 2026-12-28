@@ -1,8 +1,8 @@
 /* Google Maps JS API, loaded once; no unofficial tile URLs. */
 (() => {
-  let loading, active = new Set();
-  window.gm_authFailure = () => { for (const h of active) fail(h); };
-  function fail(h) { if (!h.dead) { h.el.dataset.mapError = 'true'; h.error(); } }
+  let loading, shared;
+  window.gm_authFailure = () => { if (shared) { shared.failed = true; fail(shared); } };
+  function fail(h) { if (h.lease) { h.el.dataset.mapError = 'true'; h.error(); } }
   function load(key) {
     if (!key) return Promise.reject(new Error('Missing Google Maps API key'));
     if (!loading) loading = new Promise((resolve,reject) => {
@@ -21,28 +21,57 @@
   const colors = ['#00a84d','#996cac','#2563eb','#2563eb','#d4003b'];
   function fit(h, pts) { if(!h.map) return; const bounds = new google.maps.LatLngBounds(); pts.forEach(p=>bounds.extend(p)); h.map.fitBounds(bounds,{top:100,bottom:110,left:40,right:40}); }
   function create(el,key,tap,error) {
-    const h = {el,tap,error,data:{roads:[],selected:-1},dead:false,markers:[],raf:0}; active.add(h);
+    // Keep the map's own DOM node and Google objects for the page lifetime.
+    const h = shared ??= {el:document.createElement('div'),data:{roads:[],selected:-1},markers:[],raf:0,clock:0,visible:false};
+    const lease = {h};
+    h.lease=lease; h.tap=tap; h.error=error; h.enabled=true;
+    h.el.style.cssText='width:100%;height:100%;';
+    el.appendChild(h.el);
+    h.visible=false;
+    h.intersection?.disconnect();
+    h.intersection=new IntersectionObserver(entries=>{
+      if(h.lease!==lease)return;
+      h.visible=entries[entries.length-1].isIntersecting;
+      repaint(h);
+    });
+    h.intersection.observe(h.el);
+    if(h.failed){queueMicrotask(()=>{if(h.lease===lease)fail(h);});return lease;}
+    if(h.map){google.maps.event.trigger(h.map,'resize');repaint(h);return lease;}
     load(key).then(() => {
-      if(h.dead) return;
-      h.map = new google.maps.Map(el,{center:{lat:37.52,lng:126.966},zoom:11,minZoom:9,maxZoom:18,disableDefaultUI:true,gestureHandling:'greedy',clickableIcons:false,keyboardShortcuts:true});
+      if(!h.lease||h.map||h.failed)return;
+      h.map = new google.maps.Map(h.el,{center:{lat:37.52,lng:126.966},zoom:11,minZoom:9,maxZoom:18,disableDefaultUI:true,gestureHandling:'greedy',clickableIcons:false,keyboardShortcuts:true});
       h.markers = points.map((position,i)=>{
         const m = new google.maps.Marker({map:h.map,position,title:names[i],label:{text:['강남 2','여의도','P1','P3','신분당'][i],color:'#fff',fontWeight:'bold',fontSize:'12px'},icon:{path:google.maps.SymbolPath.CIRCLE,scale:22,fillColor:'#17283e',fillOpacity:1,strokeColor:colors[i],strokeWeight:3}});
-        m.addListener('click',()=>tap(i)); return m;
+        m.addListener('click',()=>h.tap?.(i)); return m;
       });
       const overlay = new google.maps.OverlayView(); h.overlay=overlay;
       overlay.onAdd = () => { const canvas=document.createElement('canvas'); canvas.style.cssText='position:absolute;pointer-events:none;'; overlay.getPanes().overlayLayer.appendChild(canvas); h.canvas=canvas; };
       overlay.onRemove = () => { h.canvas?.remove(); h.canvas=null; };
-      overlay.draw = () => paint(h,performance.now()); overlay.setMap(h.map);
+      overlay.draw = () => paint(h,h.clock); overlay.setMap(h.map);
       fit(h,[...points,{lat:37.546,lng:126.902},{lat:37.516,lng:127.033}]);
-      h.listeners=[h.map.addListener('zoom_changed',()=>{paint(h,performance.now()); schedule(h);}),h.map.addListener('idle',()=>{paint(h,performance.now());schedule(h);})];
-      h.resize = new ResizeObserver(()=>paint(h,performance.now())); h.resize.observe(el);
+      h.listeners=[h.map.addListener('zoom_changed',()=>{paint(h,h.clock); schedule(h);}),h.map.addListener('idle',()=>{paint(h,h.clock);schedule(h);})];
+      h.resize = new ResizeObserver(()=>paint(h,h.clock)); h.resize.observe(h.el);
       updateMarkers(h); schedule(h);
-    }).catch(e=>{console.error(e);fail(h);});
-    return h;
+    }).catch(e=>{console.error(e);h.failed=true;fail(h);});
+    return lease;
   }
   function updateMarkers(h) { h.markers.forEach((m,i)=>m.setIcon({...m.getIcon(),fillColor:h.data.selected===i?'#2563eb':'#17283e'})); }
-  function schedule(h) { if(h.dead||h.raf||!h.map||h.map.getZoom()<14||h.data.reducedMotion||!h.data.roads.some(r=>r.density>0)) return; h.raf=requestAnimationFrame(t=>{h.raf=0;paint(h,t);schedule(h);}); }
+  function canPaint(h) { return !!(h.lease && h.visible && !document.hidden && h.el.isConnected); }
+  function canAnimate(h) { return canPaint(h) && h.enabled && h.map && h.map.getZoom()>=14 && !h.data.reducedMotion && h.data.roads.some(r=>r.density>0); }
+  function schedule(h) {
+    if(!canAnimate(h)) { if(h.raf)cancelAnimationFrame(h.raf); h.raf=0; h.lastFrame=null; return; }
+    if(h.raf)return;
+    h.raf=requestAnimationFrame(t=>{
+      h.raf=0;
+      if(!canAnimate(h)){h.lastFrame=null;return;}
+      if(h.lastFrame!=null)h.clock+=Math.max(0,t-h.lastFrame);
+      h.lastFrame=t;paint(h,h.clock);schedule(h);
+    });
+  }
+  function repaint(h){paint(h,h.clock);schedule(h);}
+  document.addEventListener('visibilitychange',()=>{if(shared)repaint(shared);});
   function paint(h,t) {
+    if(!canPaint(h))return;
     const c=h.canvas, p=h.overlay?.getProjection(); if(!c||!p||!h.map) return;
     const w=h.el.clientWidth, ht=h.el.clientHeight; if(!w||!ht) return;
     const center=h.map.getCenter(); if(!center)return;
@@ -63,5 +92,13 @@
       else if(len>32){ctx.strokeStyle='white';ctx.lineWidth=1.8;ctx.beginPath();ctx.moveTo(len*.58-3,-3);ctx.lineTo(len*.58+3,0);ctx.lineTo(len*.58-3,3);ctx.stroke();}ctx.restore();
     }
   }
-  window.seoulGoogle={create,update(h,json){h.data=JSON.parse(json);if(h.map){updateMarkers(h);paint(h,performance.now());schedule(h);}},move(h,lat,lng,zoom){if(h.map){h.map.setCenter({lat,lng});h.map.setZoom(zoom);}},zoom(h,d){if(h.map)h.map.setZoom(Math.max(9,Math.min(18,h.map.getZoom()+d)));},fit(h,json){fit(h,JSON.parse(json));},interactive(h,enabled){h.el.style.pointerEvents=enabled?'auto':'none';},destroy(h){h.dead=true;active.delete(h);cancelAnimationFrame(h.raf);h.resize?.disconnect();h.listeners?.forEach(l=>l.remove());h.overlay?.setMap(null);h.markers.forEach(m=>{google.maps.event.clearInstanceListeners(m);m.setMap(null);});h.el.replaceChildren();}};
+  function current(lease){return lease.h.lease===lease?lease.h:null;}
+  window.seoulGoogle={create,
+    update(lease,json){const h=current(lease);if(!h||h.json===json)return;const previous=h.data.selected;h.json=json;h.data=JSON.parse(json);if(h.map){if(previous!==h.data.selected)updateMarkers(h);repaint(h);}},
+    move(lease,lat,lng,zoom){const h=current(lease);if(h?.map){h.map.panTo({lat,lng});if(h.map.getZoom()!==zoom)h.map.setZoom(zoom);}},
+    zoom(lease,d){const h=current(lease);if(h?.map)h.map.setZoom(Math.max(9,Math.min(18,h.map.getZoom()+d)));},
+    fit(lease,json){const h=current(lease);if(h)fit(h,JSON.parse(json));},
+    interactive(lease,enabled){const h=current(lease);if(h){h.enabled=enabled;h.el.style.pointerEvents=enabled?'auto':'none';repaint(h);}},
+    destroy(lease){const h=current(lease);if(!h)return;h.lease=null;h.visible=false;h.tap=null;h.error=null;h.intersection?.disconnect();schedule(h);h.el.remove();}
+  };
 })();
