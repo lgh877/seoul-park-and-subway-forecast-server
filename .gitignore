@@ -22,3 +22,6 @@ env/
 
 # Temporary patch files
 *.patch
+
+# Manually installed Yeouido lot 3 model
+/models/parking3.joblib

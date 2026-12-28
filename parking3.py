@@ -1,0 +1,186 @@
+"""Yeouido P3. Only the inference features of the supplied MAE bundle."""
+import hashlib
+import logging
+import math
+import threading
+import time
+from datetime import datetime, timedelta
+from functools import cache
+from pathlib import Path
+from statistics import median
+
+import joblib
+import pandas as pd
+from parking_data import KST, client, dt, history, read_csv, save
+from fastapi import HTTPException
+from fastapi.responses import JSONResponse
+
+from calendar_utils import CalendarUnavailable, read_year
+
+MODEL = Path(__file__).resolve().parent / "models" / "parking3.joblib"
+SHA = "20b2ac6b57e7bfc81691cead2059dbfe874c01ce373cedf38748be6c714df69c"
+HOURS = (1, 2, 3, 4, 5, 6)
+CAP = 785
+FEATURES = ["현재", "1시간 변화량", "2시간 변화량", "시각 sin", "시각 cos",
+            "시각 sin2", "시각 cos2", "전날목표", "전주목표", "전날대비",
+            "유형수준", "유형변화", "유형편차", *[f"목표요일{k}" for k in range(7)], "목표공휴일"]
+log = logging.getLogger(__name__)
+
+
+class Unavailable(Exception):
+    pass
+
+
+@cache
+def models():
+    if not MODEL.is_file():
+        raise Unavailable("3주차장 모델 파일이 설치되지 않았습니다.")
+    with MODEL.open("rb") as f:
+        if hashlib.sha256(f.read()).hexdigest() != SHA:
+            raise Unavailable("3주차장 모델 파일 버전을 확인하세요.")
+        f.seek(0)
+        bundle = joblib.load(f)
+    if bundle["features"] != FEATURES or any(
+        list(bundle["models"][h].feature_names_in_) != FEATURES for h in HOURS
+    ):
+        raise Unavailable("주차 모델 입력 명세가 일치하지 않습니다.")
+    return bundle["models"]
+
+
+def holidays(first, last):
+    result = {"2026-12-25", "2027-01-01"}
+    for year in range(first.year, last.year + 1):
+        supplied = read_year(year)
+        if supplied:
+            result.update(supplied[0]["kr_holidays"])
+        elif year > 2026 and last.date().isoformat() > "2027-01-01":
+            raise Unavailable(f"{year}년 관리자 달력 미등록")
+    return result
+
+
+def features(values, at, h, special):
+    hour, day = timedelta(hours=1), timedelta(days=1)
+    target = at + h * hour
+    now = values[at]
+    angle = 2 * math.pi * (at.hour + at.minute / 60) / 24
+    shift = (target.date() - at.date()).days
+
+    def kind(d):
+        # 4 = weekday, 5 = Saturday, 6 = Sunday or public holiday
+        return 6 if d.isoformat() in special else max(4, d.weekday())
+
+    # Select five matching calendar days before discarding incomplete pairs.
+    pairs = []
+    matched = 0
+    first = min(values).date()
+    for k in range(1 + shift, (at.date() - first).days + 1):
+        a, b = at - k * day, target - k * day
+        if kind(b.date()) != kind(target.date()) or (shift and kind(a.date()) != kind(at.date())):
+            continue
+        matched += 1
+        if a in values and b in values:
+            pairs.append((values[a], values[b]))
+        if matched == 5:
+            break
+    history = [-1] * 3
+    if len(pairs) >= 2:
+        history = [median(b for a, b in pairs), median(b-a for a, b in pairs),
+                   now - median(a for a, b in pairs)]
+    row = [now, now-values[at-hour], now-values[at-2*hour],
+           math.sin(angle), math.cos(angle), math.sin(2*angle), math.cos(2*angle),
+           values.get(target-day, -1), values.get(target-7*day, -1),
+           now-values[at-day] if at-day in values else -1, *history,
+           *[int(target.weekday() == k) for k in range(7)], int(target.date().isoformat() in special)]
+    return pd.DataFrame([row], columns=FEATURES, dtype=float)
+
+
+def predict(rows, now, special=None):
+    obs = {dt(r["slot"]): r for r in rows if dt(r["slot"]) <= now and dt(r["seen"]) <= now}
+    if not obs or now - max(obs) >= timedelta(hours=1):
+        raise Unavailable("3주차장 최신 관측이 없습니다. 수집 상태를 확인하세요.")
+    at = max(obs)
+    seen = dt(obs[at]["seen"])
+    values = {t: max(0, min(CAP, int(r["available"]))) for t, r in obs.items() if dt(r["seen"]) <= seen}
+    if any(at-timedelta(hours=k) not in values for k in (1, 2)):
+        raise Unavailable("3주차장 1·2시간 전 관측이 부족합니다. 연속 수집 후 다시 시도하세요.")
+    if special is None:
+        special = holidays(min(values), at + timedelta(hours=6))
+    predictions = []
+    for h in HOURS:
+        x = features(values, at, h, special)
+        result = values[at] + models()[h].predict(x)[0]
+        predictions.append(dict(hours_ahead=h, target_ts=(at+timedelta(hours=h)).isoformat(),
+                                available=round(max(0, min(CAP, result)))))
+    return dict(lot=3, capacity=CAP, origin_ts=at.isoformat(), observed=values[at], forecasts=predictions)
+
+
+def recent(db, now):
+    return history(db, "yeouido_3", now)
+
+
+def install(app, database):
+    lock = threading.Lock()
+    cached = {}
+
+    @app.get("/api/predict/yeouido_parking{lot}/current")
+    def current(lot: int):
+        if lot not in (1, 3):
+            raise HTTPException(404, "미등록 주차장")
+        now = datetime.now(KST)
+        try:
+            rows = history(database(), f"yeouido_{lot}", now, latest=True)
+        except Exception:
+            log.exception("Parking observation unavailable")
+            raise HTTPException(503, "주차 관측 조회 실패") from None
+        if not rows:
+            raise HTTPException(503, "최근 관측이 없습니다.")
+        row = rows[0]
+        return JSONResponse(dict(lot=lot, observed=row["available"], origin_ts=row["slot"],
+                                 checked_at=row["seen"], stale=now-dt(row["slot"]) >= timedelta(hours=1)),
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/predict/yeouido_parking3")
+    def forecast_parking3():
+        with lock:
+            try:
+                now = datetime.now(KST)
+                if (time.monotonic() >= cached.get("until", 0) or
+                        now-dt(cached["data"]["origin_ts"]) >= timedelta(hours=1)):
+                    models()
+                    cached["data"] = predict(recent(database(), now), now)
+                    cached["until"] = time.monotonic() + 30
+                return JSONResponse(cached["data"], headers={"Cache-Control": "no-store"})
+            except (Unavailable, CalendarUnavailable) as exc:
+                raise HTTPException(503, str(exc)) from exc
+            except Exception:
+                log.exception("P3 prediction unavailable")
+                raise HTTPException(503, "3주차장 데이터베이스와 모델 설정을 확인하세요.") from None
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["import", "check", "collect", "predict", "probe"])
+    parser.add_argument("csv", nargs="?")
+    args = parser.parse_args()
+    if args.action in ("import", "check"):
+        if not args.csv:
+            parser.error("CSV 경로가 필요합니다.")
+        records = read_csv(args.csv)
+        if args.action == "import":
+            print("신규·보완", save(client(), records))
+        else:
+            rows = [dict(slot=r["ts"], seen=r["checked_at"], available=r["available_spaces"])
+                    for r in records if r["lot_id"] == "yeouido_3"]
+            if not rows:
+                parser.error("3주차장 관측 누락")
+            print(predict(rows, max(dt(r["seen"]) for r in rows), {"2026-12-25", "2027-01-01"}))
+    elif args.action in ("probe", "collect"):
+        from parking_crawler import collect, fetch
+        if args.action == "probe":
+            print(fetch()[0])
+        else:
+            collect(client())
+    else:
+        now = datetime.now(KST)
+        print(predict(recent(client(), now), now))

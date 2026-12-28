@@ -118,19 +118,56 @@ List<Reading> parseForecast(Json result, String id) {
 Future<List<Reading>> predict(String id) async =>
     parseForecast(await request('/api/predict/$id?horizon_hours=48'), id);
 
-List<Reading> parking(int p) {
-  final now = DateTime.now().toUtc().add(const Duration(hours: 9));
-  final start = DateTime.utc(now.year, now.month, now.day, now.hour);
-  return List.generate(
-    6,
-    (i) => Reading(
-      start.add(Duration(hours: i + 1)),
-      (p == 2
-          ? [148, 132, 105, 73, 98, 125]
-          : [296, 281, 254, 202, 235, 261])[i],
-    ),
-  );
+const parking3Hours = [1, 2, 3, 4, 5, 6];
+
+List<Reading> parseParking3(Json data) {
+  final origin = kst(data['origin_ts']);
+  final rows = data['forecasts'];
+  if (data['lot'] != 3 ||
+      data['capacity'] != 785 ||
+      rows is! List ||
+      rows.length != parking3Hours.length) {
+    throw const FormatException('3주차장 응답 형식 오류');
+  }
+  return List.generate(rows.length, (i) {
+    final row = rows[i];
+    final hours = parking3Hours[i];
+    final target = kst(row['target_ts']);
+    final value = row['available'];
+    if (row['hours_ahead'] != hours ||
+        value is! int ||
+        value < 0 ||
+        value > 785 ||
+        target != origin.add(Duration(hours: hours))) {
+      throw const FormatException('3주차장 예측 시각 또는 수량 오류');
+    }
+    return Reading(target, value);
+  });
 }
+
+Future<List<Reading>> parkingForecast() async =>
+    parseParking3(await request('/api/predict/yeouido_parking3'));
+
+class ParkingObservation {
+  final DateTime time;
+  final int spaces;
+  final bool stale;
+  ParkingObservation(this.time, this.spaces, this.stale);
+
+  factory ParkingObservation.parse(Json data, int lot) {
+    final value = data['observed'];
+    if (data['lot'] != lot || value is! int || value < 0 ||
+        data['stale'] is! bool || data['origin_ts'] is! String) {
+      throw const FormatException('주차 관측값 오류');
+    }
+    return ParkingObservation(kst(data['origin_ts']), value, data['stale']);
+  }
+}
+
+Future<ParkingObservation> currentParking(int lot) async =>
+    ParkingObservation.parse(
+      await request('/api/predict/yeouido_parking$lot/current'), lot,
+    );
 
 class Road {
   final Json info;

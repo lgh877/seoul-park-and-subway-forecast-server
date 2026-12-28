@@ -1,0 +1,4 @@
+supabase==2.34.3
+requests
+python-dotenv
+beautifulsoup4>=4.12,<5

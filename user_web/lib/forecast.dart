@@ -23,13 +23,21 @@ class _ForecastState extends State<Forecast> {
   int get p => widget.p;
   bool get park => p >= 2;
   int available = 48;
-  int get limit => park ? 6 : available;
+  bool get p3 => p == 3;
+  int get limit => p3
+      ? parking3Hours.length
+      : park
+      ? 6
+      : available;
+  String displayTime(DateTime t) =>
+      park && t.minute != 0 ? '${stamp(t)} ${t.minute}분' : stamp(t);
   late int line = widget.line, end = math.min(12, limit);
-  int mode = 0, start = 1, hour = 3;
+  int mode = 0, start = 1;
+  int hour = 3;
   final cache = <String, Future<List<Reading>>>{};
   late Future<List<Reading>> data = fetch();
   Future<List<Reading>> fetch() async {
-    if (park) return parking(p);
+    if (p3) return parkingForecast();
     Future<List<Reading>> one(int i) =>
         cache.putIfAbsent(ids[p][i], () => predict(ids[p][i]));
     if (line < 2) return one(line);
@@ -123,8 +131,12 @@ class _ForecastState extends State<Forecast> {
     );
   }
 
-  Widget pick(int v, ValueChanged<int> change) =>
-      _Hour(v, limit, (n) => setState(() => change(n)));
+  Widget pick(int v, ValueChanged<int> change) => _Hour(
+    v,
+    limit,
+    (n) => setState(() => change(n)),
+    p3 ? parking3Hours : null,
+  );
 
   Widget metric(String label, num value, Color color) => Expanded(
     child: Column(
@@ -143,10 +155,41 @@ class _ForecastState extends State<Forecast> {
       ],
     ),
   );
+  late Future<ParkingObservation> observation = currentParking(p3 ? 3 : 1);
+
+  Widget currentCard() => FutureBuilder<ParkingObservation>(
+    future: observation,
+    builder: (_, snapshot) {
+      final item = snapshot.data;
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const LinearProgressIndicator();
+      }
+      return Card(
+        child: ListTile(
+          title: Text(item == null
+              ? '관측값을 가져오지 못했습니다'
+              : '${item.stale ? "마지막 관측" : "주차 가능"}  ${fmt(item.spaces)}대',
+              style: bold),
+          subtitle: Text(item == null
+              ? '${snapshot.error}'
+              : '${displayTime(item.time)} 기준 · 한국시간${item.stale ? " · 수집 지연" : ""}'),
+          trailing: IconButton(
+            tooltip: '새로고침',
+            icon: const Icon(Icons.refresh),
+            onPressed: () => setState(() {
+              observation = currentParking(p3 ? 3 : 1);
+              if (p3) data = fetch();
+            }),
+          ),
+        ),
+      );
+    },
+  );
+
   Widget results(List<Reading> rows) {
     final row = rows[hour - 1];
     final slice = rows.sublist(start - 1, end);
-    final cap = p == 2 ? 462 : 792;
+    final cap = p == 2 ? 462 : 785;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -157,8 +200,8 @@ class _ForecastState extends State<Forecast> {
         children: [
           Text(
             mode == 0
-                ? '${stamp(row.date)}  ·  한국시간'
-                : '${stamp(slice.first.date)} ~ ${stamp(slice.last.date)}',
+                ? '${displayTime(row.date)}  ·  한국시간'
+                : '${displayTime(slice.first.date)} ~ ${displayTime(slice.last.date)}',
             style: bold,
           ),
           const SizedBox(height: 14),
@@ -188,17 +231,22 @@ class _ForecastState extends State<Forecast> {
                 children: [
                   for (final r in slice)
                     Text(
-                      '${stamp(r.date)}   ${fmt(r.a)}${park ? "대" : "명  /  ${fmt(r.b)}명"}',
+                      '${displayTime(r.date)}   ${fmt(r.a)}${park ? "대" : "명  /  ${fmt(r.b)}명"}',
                     ),
                 ],
               ),
             ),
           ],
+          if (p3)
+            Text(
+              '관측 기준  ${displayTime(rows.first.date.subtract(const Duration(hours: 1)))} · 한국시간',
+              style: const TextStyle(fontSize: 12, color: Colors.black54),
+            ),
           if (!park)
             Text(
               line == 2 && limit < 48
-                  ? '공통 예측 시작  ${stamp(rows.first.date)}'
-                  : '모델 기준  ${stamp(rows.first.date.subtract(const Duration(hours: 1)))}',
+                  ? '공통 예측 시작  ${displayTime(rows.first.date)}'
+                  : '모델 기준  ${displayTime(rows.first.date.subtract(const Duration(hours: 1)))}',
               style: const TextStyle(fontSize: 12, color: Colors.black54),
             ),
         ],
@@ -222,7 +270,11 @@ class _ForecastState extends State<Forecast> {
               children: [
                 Expanded(
                   child: Text(
-                    park ? '한강공원 주차 가능 예측 · 예시값' : '지하철 승하차 예측 · ${names[p]}',
+                    p3
+                        ? '한강공원 주차 가능 예측 · 3주차장'
+                        : park
+                        ? '한강공원 주차 현황 · 1주차장'
+                        : '지하철 승하차 예측 · ${names[p]}',
                     style: const TextStyle(
                       color: blue,
                       fontSize: 13,
@@ -258,6 +310,13 @@ class _ForecastState extends State<Forecast> {
                 ],
               ),
             ),
+            if (park) currentCard(),
+            if (p == 2)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('1주차장 예측 모델 준비 중'),
+              )
+            else ...[
             Container(
               margin: const EdgeInsets.symmetric(vertical: 13),
               padding: const EdgeInsets.all(11),
@@ -322,7 +381,9 @@ class _ForecastState extends State<Forecast> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Text(
-                park
+                p3
+                    ? '관측 기준 1~6시간 뒤 · 1시간 간격'
+                    : park
                     ? '조회 가능 범위  1 ~ $limit시간 뒤'
                     : line == 2 && limit < 48
                     ? '노선별 기준 시각이 달라 공통 $limit시간만 합산합니다.'
@@ -360,6 +421,7 @@ class _ForecastState extends State<Forecast> {
                 );
               },
             ),
+            ],
           ],
         ),
       ),
@@ -415,7 +477,9 @@ class _SlideState extends State<_Slide> {
 class _Hour extends StatefulWidget {
   final int value, limit;
   final ValueChanged<int> change;
-  const _Hour(this.value, this.limit, this.change);
+  final List<int>? hours;
+  int label(int index) => hours?[index - 1] ?? index;
+  const _Hour(this.value, this.limit, this.change, this.hours);
 
   @override
   State<_Hour> createState() => _HourState();
@@ -459,7 +523,7 @@ class _HourState extends State<_Hour> {
                 child: _Slide(
                   widget.value,
                   Text(
-                    '${widget.value}',
+                    '${widget.label(widget.value)}',
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                       fontSize: 17,
@@ -483,11 +547,14 @@ class _HourState extends State<_Hour> {
             ),
             selectedItemBuilder: (_) => [
               for (int j = 1; j <= widget.limit; j++)
-                Semantics(label: '$j시간 뒤', child: const SizedBox(width: 25)),
+                Semantics(
+                  label: '${widget.label(j)}시간 뒤',
+                  child: const SizedBox(width: 25),
+                ),
             ],
             items: [
               for (int j = 1; j <= widget.limit; j++)
-                DropdownMenuItem(value: j, child: Text('$j')),
+                DropdownMenuItem(value: j, child: Text('${widget.label(j)}')),
             ],
             onChanged: (n) {
               if (n != null) widget.change(n);
@@ -711,6 +778,7 @@ class Plot extends CustomPainter {
       );
     }
     double xAt(int i) => 44 + w * (span == 0 ? .5 : (i - left) / span);
+
     final ticks = math.max(1, (w / 62).floor());
     final stride = math.max(1, (span / ticks).ceil());
     for (
@@ -720,7 +788,13 @@ class Plot extends CustomPainter {
     ) {
       if (i % stride != 0) continue;
       final date = rows[i].date;
-      label('${date.day}일 ${date.hour}시', xAt(i) - 18, h + 17);
+      label(
+        !both && date.minute != 0
+            ? '${date.hour}:${date.minute}'
+            : '${date.day}일 ${date.hour}시',
+        xAt(i) - 18,
+        h + 17,
+      );
     }
     c.save();
     c.clipRect(Rect.fromLTRB(41, 0, 47 + w, h + 15));

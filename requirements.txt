@@ -11,3 +11,4 @@ apscheduler>=3.10,<4
 lightgbm==4.7.0
 holidays==0.110
 tzdata
+beautifulsoup4>=4.12,<5

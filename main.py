@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Path as PathParam, Query
 from fastapi.responses import JSONResponse
 from web_api import install_web
+import parking3
 import asyncio
 from traffic_ui import TrafficSnapshots
 from supabase import Client, ClientOptions, create_client
@@ -630,6 +631,7 @@ def ui_database():
 
 
 install_web(app, lambda: get_supabase())
+parking3.install(app, ui_database)
 app.state.traffic_ui = TrafficSnapshots(STATION_CONFIG, ui_database, get_latest_available_traffic_hour)
 
 

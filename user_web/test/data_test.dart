@@ -40,4 +40,41 @@ void main() {
     expect(density(0), 0);
     expect(density(2700), greaterThan(density(500)));
   });
+
+  test('3주차장 반시 기준, 실제 1~6시간만 허용', () {
+    final items = [
+      for (final h in [1, 2, 3, 4, 5, 6])
+        {
+          'hours_ahead': h,
+          'target_ts': '2026-12-28T${10 + h}:30:00+09:00',
+          'available': 320,
+        },
+    ];
+    final json = {
+      'origin_ts': '2026-12-28T10:30:00+09:00',
+      'lot': 3,
+      'capacity': 785,
+      'forecasts': items,
+    };
+    final rows = parseParking3(json);
+    expect(rows.map((r) => r.date.hour), [11, 12, 13, 14, 15, 16]);
+    expect(rows.last.date.minute, 30);
+    items.last['available'] = 786;
+    expect(() => parseParking3(json), throwsFormatException);
+    items.last['available'] = 322;
+    items.last['hours_ahead'] = 5;
+    expect(() => parseParking3(json), throwsFormatException);
+  });
+
+  test('1주차장 0대와 관측 누락 구분', () {
+    final json = <String, dynamic>{
+      'lot': 1, 'observed': 0, 'origin_ts': '2026-12-28T01:30:00Z', 'stale': true,
+    };
+    final item = ParkingObservation.parse(json, 1);
+    expect(item.spaces, 0);
+    expect(item.time.hour, 10);
+    expect(item.stale, isTrue);
+    json['observed'] = null;
+    expect(() => ParkingObservation.parse(json, 1), throwsFormatException);
+  });
 }
