@@ -48,8 +48,15 @@ def parse(html, seen):
 
 
 def fetch():
-    response = requests.get(PORTAL, timeout=(5, 15),
-                            headers={"User-Agent": "Mozilla/5.0", "Cache-Control": "no-cache"})
+    response = requests.get(
+        PORTAL,
+        timeout=(5, 15),
+        headers={
+            "User-Agent": "Mozilla/5.0",
+            "Cache-Control": "no-cache"
+        },
+        verify=False
+    )
     response.raise_for_status()
     if int(response.headers.get("Age", 0)) > 600:
         raise ValueError("포털 응답 캐시 만료")
