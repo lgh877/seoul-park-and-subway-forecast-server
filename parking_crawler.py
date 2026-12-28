@@ -26,22 +26,35 @@ def parse(html, seen):
         raise ValueError("원본 정보제공시간 지연 또는 오류")
     found = {}
     for table in doc.select("table"):
-        index = None
-        for tr in table.select("tr"):
-            cells = [cell.get_text(" ", strip=True) for cell in tr.find_all(["td", "th"], recursive=False)]
-            compact = [re.sub(r"\s+", "", s) for s in cells]
-            if "주차가능대수" in compact:
-                index = compact.index("주차가능대수")
-            elif index is not None and len(cells) > index:
-                lot = LOTS.get(compact[0].replace("제", ""))
-                if lot is None:
-                    continue
-                if lot in found:
-                    raise ValueError(f"중복 행 {lot}")
-                number = compact[index].removesuffix("대")
-                value = int(number.replace(",", "")) if re.fullmatch(r"\d+|\d{1,3}(,\d{3})+", number) else None
-                found[lot] = dict(lot_id=lot, checked_at=seen.isoformat(), source_time=stamp.isoformat(),
-                                  available_spaces=value, raw_value=cells[index], source="portal")
+        headers = [re.sub(r"\s+", "", tag.get_text(strip=True)) for tag in table.select("thead th")]
+        rows = table.select("tbody tr")
+        tags = ["td"]
+        if not headers:
+            # Older markup may omit thead/tbody and use th for row names.
+            rows = table.select("tr")
+            if not rows:
+                continue
+            headers = [re.sub(r"\s+", "", tag.get_text(strip=True)) for tag in rows[0].find_all(["th", "td"], recursive=False)]
+            rows = rows[1:]
+            tags = ["td", "th"]
+        if "주차가능대수" not in headers:
+            continue
+        index = headers.index("주차가능대수")
+        for tr in rows:
+            cells = [cell.get_text(" ", strip=True) for cell in tr.find_all(tags, recursive=False)]
+            if len(cells) <= index:
+                continue
+            compact = [re.sub(r"\s+", "", value) for value in cells]
+            lot = LOTS.get(compact[0].replace("제", ""))
+            if lot is None:
+                continue
+            if lot in found:
+                raise ValueError(f"중복 행 {lot}")
+            number = compact[index].removesuffix("대")
+            value = int(number.replace(",", "")) if re.fullmatch(r"\d+|\d{1,3}(,\d{3})+", number) else None
+            found[lot] = dict(lot_id=lot, checked_at=seen.isoformat(), source_time=stamp.isoformat(),
+                              available_spaces=value, raw_value=cells[index], source="portal")
+        break
     if not found:
         raise ValueError("주차장 표 누락")
     return list(found.values())
@@ -65,15 +78,27 @@ def fetch():
 
 
 def collect(db, attempts=10):
-    slot = slot_of(datetime.now(KST))
+    now = datetime.now(KST)
+    slot = slot_of(now)
+    if now - slot > WINDOW:
+        next_slot = slot + timedelta(minutes=30)
+        logging.warning("수집 시작 지연: now=%s slot=%s; 누락 시각은 소급 저장하지 않고 %s까지 대기", now, slot, next_slot)
+        time.sleep(max(0, (next_slot - now).total_seconds()))
+        if datetime.now(KST) < next_slot:
+            raise RuntimeError("다음 수집 기준시각에 아직 도달하지 않았습니다.")
+        slot = next_slot
+    logging.info("수집 시작: now=%s slot=%s deadline=%s", datetime.now(KST), slot, slot + WINDOW)
     done = set()
     for i in range(attempts):
         if datetime.now(KST)-slot > WINDOW:
+            logging.warning("수집 마감 초과: now=%s deadline=%s", datetime.now(KST), slot + WINDOW)
             break
         try:
             rows, seen = fetch()
             if not timedelta(0) <= seen-slot <= WINDOW:
+                logging.warning("응답 시각 범위 초과: seen=%s slot=%s", seen, slot)
                 break
+            logging.info("포털 관측: %s", rows)
             batch = [dict(r, ts=slot.isoformat()) for r in rows if r["lot_id"] not in done]
             if batch:
                 changed = save(db, batch)
@@ -82,7 +107,7 @@ def collect(db, attempts=10):
             if done == set(LOTS.values()):
                 return
         except Exception as exc:
-            logging.warning("시도 %d 실패 (%s)", i+1, type(exc).__name__)
+            logging.warning("시도 %d 실패 (%s): %s", i+1, type(exc).__name__, exc)
         if i+1 < attempts and datetime.now(KST)+timedelta(seconds=50) <= slot+WINDOW:
             time.sleep(50)
         else:
@@ -91,6 +116,7 @@ def collect(db, attempts=10):
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["probe", "collect", "import"])
     parser.add_argument("csv", nargs="?")
