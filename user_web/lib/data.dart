@@ -120,14 +120,18 @@ Future<List<Reading>> predict(String id) async =>
 
 const parking3Hours = [1, 2, 3, 4, 5, 6];
 
-List<Reading> parseParking3(Json data) {
+List<Reading> parseParking3(Json data) => parseParking(data, 3);
+
+List<Reading> parseParking(Json data, int lot) {
   final origin = kst(data['origin_ts']);
   final rows = data['forecasts'];
-  if (data['lot'] != 3 ||
-      data['capacity'] != 785 ||
+  if (data['lot'] != lot ||
+      (lot != 1 && lot != 3) ||
+      (lot == 3 && data['capacity'] != 785) ||
+      (lot == 1 && origin != DateTime.utc(origin.year, origin.month, origin.day, origin.hour)) ||
       rows is! List ||
       rows.length != parking3Hours.length) {
-    throw const FormatException('3주차장 응답 형식 오류');
+    throw FormatException('${lot}주차장 응답 형식 오류');
   }
   return List.generate(rows.length, (i) {
     final row = rows[i];
@@ -137,16 +141,16 @@ List<Reading> parseParking3(Json data) {
     if (row['hours_ahead'] != hours ||
         value is! int ||
         value < 0 ||
-        value > 785 ||
+        (lot == 3 && value > 785) ||
         target != origin.add(Duration(hours: hours))) {
-      throw const FormatException('3주차장 예측 시각 또는 수량 오류');
+      throw FormatException('${lot}주차장 예측 시각 또는 수량 오류');
     }
     return Reading(target, value);
   });
 }
 
-Future<List<Reading>> parkingForecast() async =>
-    parseParking3(await request('/api/predict/yeouido_parking3'));
+Future<List<Reading>> parkingForecast([int lot = 3]) async =>
+    parseParking(await request('/api/predict/yeouido_parking$lot'), lot);
 
 class ParkingObservation {
   final DateTime time;

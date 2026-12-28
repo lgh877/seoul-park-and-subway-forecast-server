@@ -1,0 +1,77 @@
+import sys
+import unittest
+from datetime import datetime, timedelta
+from unittest.mock import Mock, patch
+from pathlib import Path
+
+import parking1 as p
+
+T = datetime(2026, 12, 28, 10, tzinfo=p.KST)
+
+
+def row(minutes, value=800, delay=0):
+    stamp = T + timedelta(minutes=minutes)
+    return dict(source_time=stamp.isoformat(), checked_at=(stamp+timedelta(minutes=delay)).isoformat(),
+                available_spaces=value)
+
+
+class ParkingOne(unittest.TestCase):
+    def test_nearest(self):
+        rows = [row(-10), row(7), row(-2, 0), row(1, 900, 40), row(32), row(21)]
+        best = p.select_rows(rows, T + timedelta(minutes=33))
+        self.assertEqual(list(best), [T])
+        self.assertEqual(best[T][1]["available"], 0)
+        self.assertEqual(best[T][1]["receivedAt"], row(-2)["checked_at"])
+
+    def test_edges(self):
+        for minute in [-11, -10, 20, 21, 32]:
+            self.assertEqual(T in p.select_rows([row(minute)], T+timedelta(minutes=35)),
+                             minute in (-10, 20))
+        item = dict(row(3), source_time=None)
+        self.assertIn(T, p.select_rows([item], T+timedelta(minutes=4)))
+
+    def test_skip_existing(self):
+        db, model = Mock(), Mock()
+        with patch.object(p, "snapshot", return_value={"origin_ts": T.isoformat()}):
+            self.assertFalse(p.publish(db, T, model))
+        db.table.assert_not_called()
+        model.assert_not_called()
+
+    @unittest.skipUnless(sys.version_info[:2] == (3, 14) and
+                         Path("models/park1_uncapped_v1.joblib").exists(), "Python 3.14 and model")
+    def test_real_model(self):
+        from parking1_model import load
+        model = Mock(wraps=load())
+        db = Mock()
+        query = db.table.return_value.select.return_value.eq.return_value.gte.return_value
+        result = query.lte.return_value.lte.return_value.order.return_value.execute.return_value
+        previous = None
+        for h in range(24):
+            origin = T.replace(hour=h)
+            result.data = [row((k-10)*60+3) for k in range(-3, h+1)]
+            with patch.object(p, "snapshot", side_effect=[None, previous]), \
+                 patch.object(p, "holidays", return_value=[]):
+                saved = p.build(db, origin+timedelta(minutes=5), model)
+            self.assertEqual(model.call_args.kwargs["previous_base"],
+                             previous["base_forecasts"] if previous else [])
+            self.assertEqual(len(saved["forecasts"]), 6)
+            self.assertEqual(saved["observed"], 800)
+            previous = saved
+        self.assertEqual([x["available"] for x in saved["forecasts"]], [800]*6)
+
+    def test_api(self):
+        try:
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+        except ImportError:
+            self.skipTest("server environment")
+        app = FastAPI()
+        p.install(app, lambda: None)
+        with patch.object(p, "snapshot", side_effect=[None, None, {"forecasts": [{}]*6}]), \
+             patch.object(p, "publish", return_value=False) as publish, TestClient(app) as c:
+            url = "/api/predict/yeouido_parking1"
+            self.assertEqual(c.get(url).status_code, 503)
+            response = c.get(url)
+            self.assertEqual(response.json()["lot"], 1)
+            self.assertNotIn("base_forecasts", response.json())
+            publish.assert_called_once()

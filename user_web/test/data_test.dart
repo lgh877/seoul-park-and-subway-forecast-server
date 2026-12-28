@@ -77,4 +77,17 @@ void main() {
     json['observed'] = null;
     expect(() => ParkingObservation.parse(json, 1), throwsFormatException);
   });
+
+  test('1주차장 정각 기준, 상한 없이 6개 시각 검증', () {
+    final data = <String, dynamic>{
+      'lot': 1, 'origin_ts': '2026-12-28T10:00:00+09:00',
+      'forecasts': [
+        for (var h = 1; h <= 6; h++)
+          {'hours_ahead': h, 'target_ts': '2026-12-28T${10+h}:00:00+09:00', 'available': 801},
+      ],
+    };
+    expect(parseParking(data, 1).last.a, 801);
+    data['origin_ts'] = '2026-12-28T10:30:00+09:00';
+    expect(() => parseParking(data, 1), throwsFormatException);
+  });
 }

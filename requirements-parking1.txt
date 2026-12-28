@@ -1,0 +1,5 @@
+joblib==1.5.3
+cloudpickle==3.1.2
+supabase==2.34.3
+python-dotenv
+holidays==0.110

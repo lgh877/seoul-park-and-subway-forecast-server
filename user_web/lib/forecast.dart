@@ -37,7 +37,7 @@ class _ForecastState extends State<Forecast> {
   final cache = <String, Future<List<Reading>>>{};
   late Future<List<Reading>> data = fetch();
   Future<List<Reading>> fetch() async {
-    if (p3) return parkingForecast();
+    if (park) return parkingForecast(p3 ? 3 : 1);
     Future<List<Reading>> one(int i) =>
         cache.putIfAbsent(ids[p][i], () => predict(ids[p][i]));
     if (line < 2) return one(line);
@@ -178,7 +178,7 @@ class _ForecastState extends State<Forecast> {
             icon: const Icon(Icons.refresh),
             onPressed: () => setState(() {
               observation = currentParking(p3 ? 3 : 1);
-              if (p3) data = fetch();
+              data = fetch();
             }),
           ),
         ),
@@ -189,7 +189,7 @@ class _ForecastState extends State<Forecast> {
   Widget results(List<Reading> rows) {
     final row = rows[hour - 1];
     final slice = rows.sublist(start - 1, end);
-    final cap = p == 2 ? 462 : 785;
+    const cap = 785;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -214,7 +214,9 @@ class _ForecastState extends State<Forecast> {
             ),
             const SizedBox(height: 10),
             Text(
-              park
+              p == 2
+                  ? '포털 관측 기준 · 구획수 상한 미적용'
+                  : park
                   ? '총 $cap면  ·  ${row.a / cap >= .25
                         ? "여유"
                         : row.a / cap >= .1
@@ -237,7 +239,7 @@ class _ForecastState extends State<Forecast> {
               ),
             ),
           ],
-          if (p3)
+          if (park)
             Text(
               '관측 기준  ${displayTime(rows.first.date.subtract(const Duration(hours: 1)))} · 한국시간',
               style: const TextStyle(fontSize: 12, color: Colors.black54),
@@ -273,7 +275,7 @@ class _ForecastState extends State<Forecast> {
                     p3
                         ? '한강공원 주차 가능 예측 · 3주차장'
                         : park
-                        ? '한강공원 주차 현황 · 1주차장'
+                        ? '한강공원 주차 가능 예측 · 1주차장'
                         : '지하철 승하차 예측 · ${names[p]}',
                     style: const TextStyle(
                       color: blue,
@@ -312,11 +314,8 @@ class _ForecastState extends State<Forecast> {
             ),
             if (park) currentCard(),
             if (p == 2)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('1주차장 예측 모델 준비 중'),
-              )
-            else ...[
+              const Text('정각 근처의 관측으로 예측합니다. 다음 날짜의 값은 기준 관측값을 유지합니다.',
+                  style: TextStyle(fontSize: 12, color: Colors.black54)),
             Container(
               margin: const EdgeInsets.symmetric(vertical: 13),
               padding: const EdgeInsets.all(11),
@@ -421,7 +420,6 @@ class _ForecastState extends State<Forecast> {
                 );
               },
             ),
-            ],
           ],
         ),
       ),
