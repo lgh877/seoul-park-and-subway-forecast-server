@@ -80,22 +80,16 @@ def fetch():
 def collect(db, attempts=10):
     now = datetime.now(KST)
     slot = slot_of(now)
-    if now - slot > WINDOW:
-        next_slot = slot + timedelta(minutes=30)
-        logging.warning("수집 시작 지연: now=%s slot=%s; 누락 시각은 소급 저장하지 않고 %s까지 대기", now, slot, next_slot)
-        time.sleep(max(0, (next_slot - now).total_seconds()))
-        if datetime.now(KST) < next_slot:
-            raise RuntimeError("다음 수집 기준시각에 아직 도달하지 않았습니다.")
-        slot = next_slot
-    logging.info("수집 시작: now=%s slot=%s deadline=%s", datetime.now(KST), slot, slot + WINDOW)
+    deadline = slot + timedelta(minutes=30)
+    logging.info("즉시 수집 시작: now=%s slot=%s deadline=%s", now, slot, deadline)
     done = set()
     for i in range(attempts):
-        if datetime.now(KST)-slot > WINDOW:
-            logging.warning("수집 마감 초과: now=%s deadline=%s", datetime.now(KST), slot + WINDOW)
+        if datetime.now(KST) >= deadline:
+            logging.warning("수집 마감 초과: now=%s deadline=%s", datetime.now(KST), deadline)
             break
         try:
             rows, seen = fetch()
-            if not timedelta(0) <= seen-slot <= WINDOW:
+            if not slot <= seen < deadline:
                 logging.warning("응답 시각 범위 초과: seen=%s slot=%s", seen, slot)
                 break
             logging.info("포털 관측: %s", rows)
@@ -108,7 +102,7 @@ def collect(db, attempts=10):
                 return
         except Exception as exc:
             logging.warning("시도 %d 실패 (%s): %s", i+1, type(exc).__name__, exc)
-        if i+1 < attempts and datetime.now(KST)+timedelta(seconds=50) <= slot+WINDOW:
+        if i+1 < attempts and datetime.now(KST)+timedelta(seconds=50) < deadline:
             time.sleep(50)
         else:
             break

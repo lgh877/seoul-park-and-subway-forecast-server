@@ -5,23 +5,22 @@ import parking_crawler as c
 
 
 class TimingTests(unittest.TestCase):
-    def test_late_start_waits_without_backdating(self):
+    def test_late_start_collects_immediately(self):
         start = datetime(2026, 12, 28, 17, 17, tzinfo=c.KST)
-        target = start.replace(minute=30)
+        target = start.replace(minute=0)
         rows = [{'lot_id': lot, 'available_spaces': value}
                 for lot, value in zip(c.LOTS.values(), [0, 464])]
         with patch.object(c, 'datetime', wraps=datetime) as clock, \
              patch.object(c.time, 'sleep') as sleep, \
-             patch.object(c, 'fetch', return_value=(rows, target)), \
+             patch.object(c, 'fetch', return_value=(rows, start)), \
              patch.object(c, 'save', return_value=2) as save:
             clock.now.return_value = start
-            sleep.side_effect = lambda seconds: setattr(clock.now, 'return_value', target)
             c.collect(None)
-            sleep.assert_called_once_with(780)
+            sleep.assert_not_called()
             self.assertEqual([r['ts'] for r in save.call_args.args[1]], [target.isoformat()]*2)
 
     def test_response_after_deadline_is_not_saved(self):
-        start = datetime(2026, 12, 28, 17, 9, tzinfo=c.KST)
+        start = datetime(2026, 12, 28, 17, 29, tzinfo=c.KST)
         with patch.object(c, 'datetime', wraps=datetime) as clock, \
              patch.object(c, 'fetch', return_value=([], start+timedelta(minutes=2))), \
              patch.object(c, 'save') as save:
