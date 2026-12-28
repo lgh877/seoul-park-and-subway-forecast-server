@@ -11,8 +11,6 @@ _publish_lock = Lock()
 VERSION = "park1-uncapped-v1"
 OUTPUT = "parking1_forecasts"
 HOUR = timedelta(hours=1)
-EARLY = timedelta(minutes=10)
-LATE = timedelta(minutes=20)
 
 
 def hour(t):
@@ -37,8 +35,8 @@ def select_rows(rows, now):
         stamp = dt(row["source_time"]) if row.get("source_time") else received
         if max(received, stamp) > now:
             continue
-        slot = hour(stamp + EARLY)
-        if slot > origin or stamp > slot + LATE:
+        slot = hour(stamp)
+        if slot > origin:
             continue
         score = (abs(stamp - slot), received, stamp)
         if slot not in best or score < best[slot][0]:
@@ -79,7 +77,7 @@ def build(db, now, model):
             .order("ts").execute().data)
     best = select_rows(rows, now)
     if origin not in best:
-        logging.warning("정각 근접 관측 없음 %s, 발행 생략", origin)
+        logging.warning("해당 시간대 관측 없음 %s, 발행 생략", origin)
         return None
     previous = snapshot(db, origin - HOUR, "base_forecasts")
     args = dict(observations=[best[t][1] for t in sorted(best) if t >= first],
@@ -135,10 +133,13 @@ def install(app, database):
                 if row is None:
                     publish(db, now, forecast)
                     row = snapshot(db, origin, fields)
+                stale = row is None
+                if stale:
+                    row = snapshot(db, origin - HOUR, fields)
         except Exception:
             logging.exception("1주차장 예측 실행 또는 조회 오류")
             raise HTTPException(503, "1주차장 모델 환경 및 저장소를 확인하세요.") from None
         if not row:
             raise HTTPException(503, "이번 정각의 유효 관측이 아직 없습니다.")
-        return JSONResponse(dict(lot=1, model_version=VERSION, **row),
+        return JSONResponse(dict(lot=1, model_version=VERSION, stale=stale, **row),
                             headers={"Cache-Control": "no-store"})

@@ -19,14 +19,15 @@ class ParkingOne(unittest.TestCase):
     def test_nearest(self):
         rows = [row(-10), row(7), row(-2, 0), row(1, 900, 40), row(32), row(21)]
         best = p.select_rows(rows, T + timedelta(minutes=33))
-        self.assertEqual(list(best), [T])
-        self.assertEqual(best[T][1]["available"], 0)
-        self.assertEqual(best[T][1]["receivedAt"], row(-2)["checked_at"])
+        self.assertEqual(set(best), {T-p.HOUR, T})
+        self.assertEqual(best[T][1]["available"], 800)
+        self.assertEqual(best[T][1]["receivedAt"], row(7)["checked_at"])
+        self.assertEqual(best[T][1]["observedAt"], T.isoformat())
 
     def test_edges(self):
-        for minute in [-11, -10, 20, 21, 32]:
-            self.assertEqual(T in p.select_rows([row(minute)], T+timedelta(minutes=35)),
-                             minute in (-10, 20))
+        for minute in [-11, -10, 0, 20, 21, 32, 59, 60]:
+            self.assertEqual(T in p.select_rows([row(minute)], T+timedelta(minutes=59)),
+                             0 <= minute < 60)
         item = dict(row(3), source_time=None)
         self.assertIn(T, p.select_rows([item], T+timedelta(minutes=4)))
 
@@ -67,11 +68,13 @@ class ParkingOne(unittest.TestCase):
             self.skipTest("server environment")
         app = FastAPI()
         p.install(app, lambda: None)
-        with patch.object(p, "snapshot", side_effect=[None, None, {"forecasts": [{}]*6}]), \
+        with patch.object(p, "snapshot", side_effect=[None, None, None, None, None, {"forecasts": [{}]*6, "origin_ts": (T-p.HOUR).isoformat()}]), \
              patch.object(p, "publish", return_value=False) as publish, TestClient(app) as c:
             url = "/api/predict/yeouido_parking1"
             self.assertEqual(c.get(url).status_code, 503)
             response = c.get(url)
             self.assertEqual(response.json()["lot"], 1)
             self.assertNotIn("base_forecasts", response.json())
-            publish.assert_called_once()
+            self.assertTrue(response.json()["stale"])
+            self.assertEqual(response.json()["origin_ts"], (T-p.HOUR).isoformat())
+            self.assertEqual(publish.call_count, 2)
