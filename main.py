@@ -240,7 +240,7 @@ def refresh_weather_for_station(station_group: str) -> int:
     params = {
         "latitude": cfg["lat"],
         "longitude": cfg["lon"],
-        "hourly": "temperature_2m,precipitation,relative_humidity_2m,wind_speed_10m,snow_depth",
+        "hourly": "temperature_2m,precipitation,relative_humidity_2m,wind_speed_10m,snow_depth,snowfall",
         "wind_speed_unit": "ms",
         "timezone": "Asia/Seoul",
         "past_days": 3,
@@ -260,6 +260,13 @@ def refresh_weather_for_station(station_group: str) -> int:
     hums = hourly.get("relative_humidity_2m", [])
     winds = hourly.get("wind_speed_10m", [])
     snow_depth = hourly.get("snow_depth", [])
+    # Snowfall is fresh snowfall (cm per hour), not snow depth (m).
+    # If unavailable, preserve NULL instead of inventing a zero snowfall.
+    snowfall = hourly.get("snowfall")
+    if (payload.get("hourly_units", {}).get("snowfall") != "cm" or
+            not isinstance(snowfall, list) or len(snowfall) != len(times)):
+        logger.warning("[%s] 시간별 강설량 누락 또는 단위 불일치", station_group)
+        snowfall = [None] * len(times)
     if not times or any(len(values) != len(times) for values in (temps, rains, hums, winds, snow_depth)):
         raise RuntimeError(f"[{station_group}] Open-Meteo 시간별 배열이 누락되었거나 길이가 다릅니다.")
 
@@ -277,6 +284,7 @@ def refresh_weather_for_station(station_group: str) -> int:
                     "humidity_pct": float(hums[i]) if hums[i] is not None else None,
                     "wind_ms": float(winds[i]) if winds[i] is not None else None,
                     "snow_cm": float(snow_depth[i]) * 100.0 if snow_depth[i] is not None else None,
+                    "snowfall_cm": float(snowfall[i]) if snowfall[i] is not None else None,
                     "updated_at": now_iso,
                 }
             )

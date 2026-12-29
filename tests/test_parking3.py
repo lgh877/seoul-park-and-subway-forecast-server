@@ -11,7 +11,7 @@ import parking_crawler as c
 
 class Lot3Tests(unittest.TestCase):
     def setUp(self):
-        self.t = datetime(2026, 12, 28, 10, 30, tzinfo=p.KST)
+        self.t = datetime(2026, 12, 28, 10, 0, tzinfo=p.KST)
         self.rows = [dict(slot=t.isoformat(), seen=t.isoformat(), available=300+i)
                      for i in range(3) for t in [self.t-timedelta(hours=i)]]
 
@@ -37,14 +37,14 @@ class Lot3Tests(unittest.TestCase):
         html = """<table><tr><th>주차장명</th><th>주차가능 대수</th><th>주차구획수</th></tr>
         <tr><th>여의도1주차장</th><td>400</td><td>462</td></tr>
         <tr><th>여의도3주차장</th><td>318</td><td>785</td></tr></table>"""
-        html = '<b class="time-tit"></b><i class="time-txt">10:29:00 AM KST</i>' + html
+        html = '<b class="time-tit"></b><i class="time-txt">09:59:00 AM KST</i>' + html
         self.assertEqual([r["available_spaces"] for r in c.parse(html, self.t)], [400, 318])
         self.assertEqual(c.parse(html.replace('318', '789'), self.t)[1]["available_spaces"], 789)
         self.assertIsNone(c.parse(html.replace('318', '-'), self.t)[1]["available_spaces"])
         with self.assertRaises(ValueError):
             c.parse(html, self.t + timedelta(minutes=11))
         midnight = self.t.replace(hour=0, minute=1)
-        rows = c.parse(html.replace("10:29:00 AM", "11:59:00 PM"), midnight)
+        rows = c.parse(html.replace("09:59:00 AM", "11:59:00 PM"), midnight)
         self.assertEqual(p.dt(rows[0]["source_time"]).day, 27)
 
     def test_retry_partial(self):
@@ -84,6 +84,7 @@ class Lot3Tests(unittest.TestCase):
             response = client.get('/api/predict/yeouido_parking3')
             self.assertEqual(response.status_code, 200)
             out = response.json()
+            self.assertEqual(out["model_variant"], "base_only")
             self.assertEqual([r['hours_ahead'] for r in out['forecasts']], [1, 2, 3, 4, 5, 6])
             for r in out['forecasts']:
                 self.assertEqual(p.dt(r['target_ts']), self.t+timedelta(hours=r['hours_ahead']))

@@ -25,6 +25,7 @@ env/
 
 # Manually installed Yeouido lot 3 model
 /models/parking3.joblib
+/models/parking3_v2.joblib
 /models/park1_uncapped_v1.joblib
 /models/park1_uncapped_v2.joblib
 .venv-park1/

@@ -1,4 +1,4 @@
-"""Yeouido P3. Only the inference features of the supplied MAE bundle."""
+"""Yeouido P3 v2: verified base estimator; optional corrections require source data."""
 import hashlib
 import logging
 import math
@@ -16,9 +16,10 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from calendar_utils import CalendarUnavailable, read_year
+import parking3_inputs as inputs
 
-MODEL = Path(__file__).resolve().parent / "models" / "parking3.joblib"
-SHA = "20b2ac6b57e7bfc81691cead2059dbfe874c01ce373cedf38748be6c714df69c"
+MODEL = Path(__file__).resolve().parent / "models" / "parking3_v2.joblib"
+SHA = "134d046e6b24b0e6eaa3b8582d9490ea06475836a65bc2aa9724995282f8e710"
 HOURS = (1, 2, 3, 4, 5, 6)
 CAP = 785
 FEATURES = ["현재", "1시간 변화량", "2시간 변화량", "시각 sin", "시각 cos",
@@ -32,7 +33,7 @@ class Unavailable(Exception):
 
 
 @cache
-def models():
+def model_groups():
     if not MODEL.is_file():
         raise Unavailable("3주차장 모델 파일이 설치되지 않았습니다.")
     with MODEL.open("rb") as f:
@@ -40,11 +41,24 @@ def models():
             raise Unavailable("3주차장 모델 파일 버전을 확인하세요.")
         f.seek(0)
         bundle = joblib.load(f)
-    if bundle["features"] != FEATURES or any(
-        list(bundle["models"][h].feature_names_in_) != FEATURES for h in HOURS
-    ):
-        raise Unavailable("주차 모델 입력 명세가 일치하지 않습니다.")
-    return bundle["models"]
+    # The v2 bundle is nested by horizon and variant; it contains no road
+    # profile or the preprocessing/postprocessing functions from 모델.py.
+    road = FEATURES + ["여의서로 목표", "여의서로 변화"]
+    schemas = {"최종 모델": FEATURES, "도로": road,
+               "교통량": road + ["전날 하루 교통비", "전날 저녁 교통비"]}
+    try:
+        groups = bundle["models"]
+        for h in HOURS:
+            for variant, columns in schemas.items():
+                if list(groups[h][variant].feature_names_in_) != columns:
+                    raise ValueError(f"{h}h: {variant}")
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise Unavailable("3주차장 v2 모델 입력 명세가 일치하지 않습니다.") from exc
+    return groups
+
+
+def models():
+    return {h: model_groups()[h]["최종 모델"] for h in HOURS}
 
 
 def holidays(first, last):
@@ -95,23 +109,52 @@ def features(values, at, h, special):
 
 
 def predict(rows, now, special=None):
-    obs = {dt(r["slot"]): r for r in rows if dt(r["slot"]) <= now and dt(r["seen"]) <= now}
-    if not obs or now - max(obs) >= timedelta(hours=1):
-        raise Unavailable("3주차장 최신 관측이 없습니다. 수집 상태를 확인하세요.")
-    at = max(obs)
+    # Keep the crawler's half-hour data and the /current endpoint intact.
+    # Only prediction origins are restricted to actual hourly observations.
+    origin = now.replace(minute=0, second=0, microsecond=0)
+    obs = {dt(r["slot"]): r for r in rows
+           if dt(r["slot"]) <= origin and dt(r["seen"]) <= now
+           and dt(r["slot"]).minute == 0 and dt(r["slot"]).second == 0
+           and dt(r["slot"]).microsecond == 0}
+    if origin not in obs:
+        raise Unavailable("3주차장 이번 정각의 유효 관측이 없습니다. 수집 상태를 확인하세요.")
+    at = origin
     seen = dt(obs[at]["seen"])
     values = {t: max(0, min(CAP, int(r["available"]))) for t, r in obs.items() if dt(r["seen"]) <= seen}
+    # The documented road closure is excluded from reference history only
+    # for origins on or after Dec 24; never delete the original observations.
+    closure_start = datetime(2026, 12, 23, 18, tzinfo=KST)
+    closure_end = datetime(2026, 12, 24, tzinfo=KST)
+    if at >= closure_end:
+        values = {t: v for t, v in values.items() if not closure_start <= t < closure_end}
     if any(at-timedelta(hours=k) not in values for k in (1, 2)):
         raise Unavailable("3주차장 1·2시간 전 관측이 부족합니다. 연속 수집 후 다시 시도하세요.")
     if special is None:
         special = holidays(min(values), at + timedelta(hours=6))
     predictions = []
+    estimators = model_groups()
+    weather, cars = inputs.context(at, special)
+    variant = "base_only"
     for h in HOURS:
         x = features(values, at, h, special)
-        result = values[at] + models()[h].predict(x)[0]
+        target = at + timedelta(hours=h)
+        name = "최종 모델"
+        try:
+            x["여의서로 목표"], x["여의서로 변화"] = inputs.road_values(at, target, special)
+            name = "도로"
+            variant = "road"
+        except (OSError, ValueError, KeyError, IndexError):
+            log.exception("P3 road profile unavailable")
+        result = values[at] + float(estimators[h][name].predict(x)[0])
+        if not math.isfinite(result):
+            raise Unavailable("3주차장 모델이 유효하지 않은 값을 반환했습니다.")
+        result = max(0, min(CAP, result))
+        if result < values[at]:
+            result = values[at] + (result-values[at])*inputs.rate(at,target,special,weather,cars)
         predictions.append(dict(hours_ahead=h, target_ts=(at+timedelta(hours=h)).isoformat(),
                                 available=round(max(0, min(CAP, result)))))
-    return dict(lot=3, capacity=CAP, origin_ts=at.isoformat(), observed=values[at], forecasts=predictions)
+    return dict(lot=3, capacity=CAP, origin_ts=at.isoformat(), observed=values[at],
+                forecasts=predictions, model_version="parking3_v2", model_variant=variant)
 
 
 def recent(db, now):
@@ -174,7 +217,12 @@ if __name__ == "__main__":
                     for r in records if r["lot_id"] == "yeouido_3"]
             if not rows:
                 parser.error("3주차장 관측 누락")
-            print(predict(rows, max(dt(r["seen"]) for r in rows), {"2026-12-25", "2027-01-01"}))
+            hourly = [r for r in rows if dt(r["slot"]).minute == 0]
+            if not hourly:
+                parser.error("3주차장 정각 관측 누락")
+            latest = max(hourly, key=lambda r: dt(r["slot"]))
+            print(predict(rows, max(dt(latest["slot"]), dt(latest["seen"])),
+                          {"2026-12-25", "2027-01-01"}))
     elif args.action in ("probe", "collect"):
         from parking_crawler import collect, fetch
         if args.action == "probe":
