@@ -77,7 +77,20 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     });
   }
 
-  bool subwayMarker(int i) => subwayMode && (i == 0 || i == 1 || i == 4);
+  bool subwayMarker(int i) => subwayMode && (i == 0 || i == 1 || i == 4 || i == 5);
+  bool gangnamSplit = false;
+  double gangnamZoom = 11;
+  bool splitGangnam(double zoom) {
+    // Web Mercator vertical pixel separation at Gangnam latitude.
+    final gap = 0.00165 * 256 * (1 << zoom.floor()) / (360 * .793);
+    return zoom >= 15 && gap >= (subwayMode ? (gangnamSplit ? 110 : 126) : (gangnamSplit ? 48 : 64));
+  }
+  void updateGangnamZoom(double zoom) {
+    gangnamZoom = zoom;
+    final split = splitGangnam(zoom);
+    if (split != gangnamSplit) setState(() => gangnamSplit = split);
+  }
+  bool get separateGangnam => splitGangnam(gangnamZoom);
   bool comparisonFolded = false;
   int forecastHour = 0;
   final parking = ParkingComparisonData();
@@ -240,18 +253,25 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   Widget marker(int i, bool compact) {
+    if (i == 5 && !subwayMode) {
+      return Center(child: GestureDetector(onTap: () => open(0), child: Container(
+        width: 48, height: 40, alignment: Alignment.center,
+        decoration: BoxDecoration(color: selected == 0 || selected == 4 ? blue : ink,
+          shape: BoxShape.circle, border: Border.all(color: Color(colors[0]), width: 3)),
+        child: const Text('강남역', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)))));
+    }
     if (subwayMarker(i)) {
       return Stack(clipBehavior: Clip.none, children: [
         Align(alignment: Alignment.center, child: GestureDetector(
-          onTap: () => open(i), child: Container(
+          onTap: () => open(i == 5 ? 0 : i), child: Container(
             width: 54, height: 44, alignment: Alignment.center,
-            decoration: BoxDecoration(color: selected == i ? blue : ink,
-              shape: BoxShape.circle, border: Border.all(color: Color(colors[i]), width: 3)),
-            child: Text(i == 0 ? '강남 2' : i == 1 ? '여의도' : '신분당',
+            decoration: BoxDecoration(color: selected == i || (i == 5 && (selected == 0 || selected == 4)) ? blue : ink,
+              shape: BoxShape.circle, border: Border.all(color: Color(colors[i == 5 ? 0 : i]), width: 3)),
+            child: Text(i == 5 ? '강남역' : i == 0 ? '강남 2' : i == 1 ? '여의도' : '신분당',
               style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
           ),
         )),
-        Positioned(left: 138, top: 0, child: GestureDetector(onTap: () => open(i),
+        Positioned(left: 138, top: 0, child: GestureDetector(onTap: () => open(i == 5 ? 0 : i),
           child: Material(color: Colors.white, elevation: 2, borderRadius: BorderRadius.circular(8),
             child: Padding(padding: const EdgeInsets.all(5), child: Text(subway.label(i, forecastHour),
               style: const TextStyle(fontSize: 10, height: 1.2, fontWeight: FontWeight.bold))),
@@ -576,7 +596,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                 values: values,
                 selected: selected,
                 parkingLabels: parkingMode ? {'2': parkingLabel(2), '3': parkingLabel(3)} :
-                    subwayMode ? {for (final i in [0, 1, 4]) '$i': subway.label(i, forecastHour)} : const {},
+                    subwayMode ? {for (final i in [0, 1, 4, 5]) '$i': subway.label(i, forecastHour)} : const {},
                 onTap: (i) {
                   open(i);
                 },
@@ -602,6 +622,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                     flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
                   ),
                   onPositionChanged: (camera, _) {
+                    updateGangnamZoom(camera.zoom);
                     if ((camera.zoom >= 13) != zoomed)
                       setState(() => zoomed = camera.zoom >= 13);
                   },
@@ -611,12 +632,13 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                   Traffic(roads, values),
                   MarkerLayer(
                     markers: [
-                      for (int i = 0; i < 5; i++)
+                      for (int i = 0; i < 6; i++)
+                        if (i == 5 ? !separateGangnam : (i != 0 && i != 4) || separateGangnam)
                         Marker(
-                          point: points[i],
+                          point: i == 5 ? const LatLng(37.497125, 127.028025) : points[i],
                           width: subwayMarker(i) ? 220 : (i == 2 || i == 3) ? 150 : (compact ? 80 : 160),
-                          height: subwayMarker(i) ? (i == 1 ? 100 : 60) : (i == 2 || i == 3) ? 56 : 40,
-                          alignment: subwayMarker(i) ? Alignment.center : (i == 2 || i == 3) ? Alignment.bottomCenter : [
+                          height: subwayMarker(i) ? (i == 1 || i == 5 ? 100 : 60) : (i == 2 || i == 3) ? 56 : 40,
+                          alignment: subwayMarker(i) || i == 5 ? Alignment.center : (i == 2 || i == 3) ? Alignment.bottomCenter : [
                             Alignment.topCenter,
                             Alignment.bottomCenter,
                             Alignment.centerRight,

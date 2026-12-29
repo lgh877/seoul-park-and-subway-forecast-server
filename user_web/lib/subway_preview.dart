@@ -48,6 +48,7 @@ class SubwayPreview {
       0 => line(routes[0], hour),
       1 => '5호선\n${line(routes[1], hour)}\n9호선\n${line(routes[2], hour)}',
       4 => line(routes[3], hour),
+      5 => '2호선\n${line(routes[0], hour)}\n신분당선\n${line(routes[3], hour)}',
       _ => '',
     };
     final target = origin?.add(Duration(hours: hour));
