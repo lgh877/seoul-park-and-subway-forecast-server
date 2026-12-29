@@ -144,7 +144,7 @@ class _ForecastState extends State<Forecast> {
         Text(label, style: bold),
         FittedBox(
           child: Text(
-            '${fmt(value)}${park ? "대" : "명"}',
+            '약 ${fmt(value)}${park ? "대" : "명"}',
             style: TextStyle(
               fontSize: 26,
               fontWeight: FontWeight.w900,
@@ -222,7 +222,7 @@ class _ForecastState extends State<Forecast> {
                         : row.a / cap >= .1
                         ? "혼잡"
                         : "만차 임박"}'
-                  : '승하차 합계  ${fmt(row.a + row.b)}명',
+                  : '승하차 합계  약 ${fmt(row.a + row.b)}명',
             ),
           ] else ...[
             Chart(slice, park ? '주차 가능' : '승차', park ? null : '하차'),
@@ -233,7 +233,7 @@ class _ForecastState extends State<Forecast> {
                 children: [
                   for (final r in slice)
                     Text(
-                      '${displayTime(r.date)}   ${fmt(r.a)}${park ? "대" : "명  /  ${fmt(r.b)}명"}',
+                      '${displayTime(r.date)}   약 ${fmt(r.a)}${park ? "대" : "명  /  약 ${fmt(r.b)}명"}',
                     ),
                 ],
               ),
@@ -314,7 +314,7 @@ class _ForecastState extends State<Forecast> {
             ),
             if (park) currentCard(),
             if (p == 2)
-              const Text('정각 근처의 관측으로 예측합니다. 다음 날짜의 값은 기준 관측값을 유지합니다.',
+              const Text('다음 날짜의 값은 기준 관측값을 유지합니다.',
                   style: TextStyle(fontSize: 12, color: Colors.black54)),
             Container(
               margin: const EdgeInsets.symmetric(vertical: 13),
