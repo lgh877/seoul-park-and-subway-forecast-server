@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'data.dart';
+import 'forecast_table.dart';
 
 const blue = Color(0xff2563eb),
     ink = Color(0xff111827),
@@ -225,18 +226,9 @@ class _ForecastState extends State<Forecast> {
             ),
           ] else ...[
             Chart(slice, park ? '주차 가능' : '승차', park ? null : '하차'),
-            Material(
-              color: Colors.transparent,
-              child: ExpansionTile(
-                title: const Text('시간별 수치'),
-                children: [
-                  for (final r in slice)
-                    Text(
-                      '${displayTime(r.date)}   약 ${fmt(r.a)}${park ? "대" : "명  /  약 ${fmt(r.b)}명"}',
-                    ),
-                ],
-              ),
-            ),
+            const SizedBox(height: 12),
+            ForecastTable(rows: slice, parking: park),
+            const SizedBox(height: 8),
           ],
           if (park)
             Text(
