@@ -271,11 +271,8 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
               style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
           ),
         )),
-        Positioned(left: 138, top: 0, child: GestureDetector(onTap: () => open(i == 5 ? 0 : i),
-          child: Material(color: Colors.white, elevation: 2, borderRadius: BorderRadius.circular(8),
-            child: Padding(padding: const EdgeInsets.all(5), child: Text(subway.label(i, forecastHour),
-              style: const TextStyle(fontSize: 10, height: 1.2, fontWeight: FontWeight.bold))),
-          ),
+        Positioned(left: 188, top: 0, child: GestureDetector(onTap: () => open(i == 5 ? 0 : i),
+          child: SubwayBubble(label: subway.label(i, forecastHour)),
         )),
       ]);
     }
@@ -636,8 +633,8 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                         if (i == 5 ? !separateGangnam : (i != 0 && i != 4) || separateGangnam)
                         Marker(
                           point: i == 5 ? const LatLng(37.497125, 127.028025) : points[i],
-                          width: subwayMarker(i) ? 220 : (i == 2 || i == 3) ? 150 : (compact ? 80 : 160),
-                          height: subwayMarker(i) ? (i == 1 || i == 5 ? 100 : 60) : (i == 2 || i == 3) ? 56 : 40,
+                          width: subwayMarker(i) ? 320 : (i == 2 || i == 3) ? 150 : (compact ? 80 : 160),
+                          height: subwayMarker(i) ? (i == 1 || i == 5 ? 132 : 80) : (i == 2 || i == 3) ? 56 : 40,
                           alignment: subwayMarker(i) || i == 5 ? Alignment.center : (i == 2 || i == 3) ? Alignment.bottomCenter : [
                             Alignment.topCenter,
                             Alignment.bottomCenter,

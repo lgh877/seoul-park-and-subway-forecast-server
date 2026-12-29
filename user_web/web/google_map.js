@@ -72,6 +72,32 @@
       if(h.badges?.[i]?.el)h.badges[i].el.style.display=visible?'':'none';
     }
   }
+  function renderBadge(badge, parking) {
+    const el=badge.el;
+    if(!el || badge.rendered===badge.text)return;
+    badge.rendered=badge.text;
+    if(parking){el.textContent=badge.text;return;}
+    const sections=badge.text.split('\n\n');
+    const hues={'2호선':'#008c40','5호선':'#8653ad','9호선':'#8b7546','신분당선':'#d4003b'};
+    el.style.padding='0';el.style.overflow='hidden';el.style.minWidth='132px';
+    el.style.font='12px/1.2 sans-serif';
+    const signature=sections.slice(1).map(s=>s.split('\n')[0]).join('|');
+    if(badge.signature!==signature || !badge.parts){
+      badge.signature=signature;el.replaceChildren();
+      const header=document.createElement('div');
+      header.style.cssText='background:#e8eef6;text-align:center;font-weight:bold;padding:3px 5px;';
+      el.appendChild(header);badge.header=header;badge.parts=[];
+      for(const section of sections.slice(1)){
+        const name=section.split('\n')[0], color=hues[name]||'#17283e';
+        const part=document.createElement('div');
+        part.style.cssText=`background:${color}0e;border-top:1px solid #cbd5e1;border-left:3px solid ${color};padding:3px 5px;`;
+        const title=document.createElement('div');title.style.cssText=`font-weight:bold;color:${color};`;title.textContent=name;
+        const body=document.createElement('div');part.append(title,body);el.appendChild(part);badge.parts.push(body);
+      }
+    }
+    badge.header.textContent=sections[0];
+    sections.slice(1).forEach((section,i)=>{badge.parts[i].textContent=section.split('\n').slice(1).join('\n');});
+  }
   function updateMarkers(h) {
     h.markers.forEach((m,i)=>{
       const parking=i===2||i===3;
@@ -86,7 +112,7 @@
       if(text && !h.badges[i]) {
         const badge=new google.maps.OverlayView();
         badge.onAdd=()=>{const el=document.createElement('div');el.style.cssText='position:absolute;background:white;color:#17283e;border:1px solid #2563eb;border-radius:12px;padding:4px 7px;font:bold 12px sans-serif;white-space:pre;pointer-events:none;';badge.el=el;badge.getPanes().overlayLayer.appendChild(el);};
-        badge.draw=()=>{const p=badge.getProjection()?.fromLatLngToDivPixel(m.getPosition());if(p&&badge.el){badge.el.style.left=(p.x+24)+'px';badge.el.style.top=(p.y-(parking?45:22))+'px';badge.el.textContent=badge.text;badge.el.style.display=m.getVisible()?'':'none';}};
+        badge.draw=()=>{const p=badge.getProjection()?.fromLatLngToDivPixel(m.getPosition());if(p&&badge.el){badge.el.style.left=(p.x+24)+'px';badge.el.style.top=(p.y-(parking?45:22))+'px';renderBadge(badge,parking);badge.el.style.display=m.getVisible()?'':'none';}};
         badge.onRemove=()=>badge.el?.remove();
         badge.text=text;h.badges[i]=badge;badge.setMap(h.map);
       } else if(text) {h.badges[i].text=text;h.badges[i].draw();}
