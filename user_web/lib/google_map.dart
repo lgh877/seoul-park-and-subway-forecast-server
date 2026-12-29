@@ -57,6 +57,7 @@ class GoogleMapView extends StatefulWidget {
   final Map<String, num?> values;
   final int selected;
   final Map<String, String> parkingLabels;
+  final List<Map<String, dynamic>> parkingCars;
   final void Function(int) onTap;
   final VoidCallback onError;
   const GoogleMapView({
@@ -67,6 +68,7 @@ class GoogleMapView extends StatefulWidget {
     required this.values,
     required this.selected,
     this.parkingLabels = const {},
+    this.parkingCars = const [],
     required this.onTap,
     required this.onError,
   });
@@ -83,6 +85,7 @@ class _GoogleMapViewState extends State<GoogleMapView> {
     final data = jsonEncode({
       'selected': widget.selected,
       'parkingLabels': widget.parkingLabels,
+      'parkingCars': widget.parkingCars,
       'reducedMotion': MediaQuery.disableAnimationsOf(context),
       'roads': [
         for (final r in widget.roads)

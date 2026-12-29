@@ -9,6 +9,7 @@ import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 import 'data.dart';
 import 'parking_comparison.dart';
+import 'parking_cars.dart';
 import 'subway_preview.dart';
 import 'traffic.dart';
 import 'traffic_snapshot.dart';
@@ -58,7 +59,6 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
 
   void toggleSubway() {
     final enable = !subwayMode;
-    parkingTimer?.cancel();
     subwayTimer?.cancel();
     setState(() {
       parkingMode = false;
@@ -94,6 +94,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   bool comparisonFolded = false;
   int forecastHour = 0;
   final parking = ParkingComparisonData();
+  final parkingCars = ParkingCars();
   Timer? parkingTimer;
 
   void toggleParking() {
@@ -104,18 +105,18 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       comparisonFolded = false;
       forecastHour = 0;
     });
-    parkingTimer?.cancel();
-    if (parkingMode) {
-      refreshParking();
-      parkingTimer = Timer.periodic(const Duration(minutes: 1), (_) => refreshParking());
-    }
+    if (parkingMode) refreshParking();
   }
 
   Future<void> refreshParking() async {
+    if (!mounted || !parkingPageVisible) return;
     await parking.refresh(() {
-      if (mounted && parkingMode) setState(() {});
+      if (mounted) setState(() {});
     });
   }
+
+  List<Map<String, dynamic>> get carLayouts => parkingCars.layouts(
+    parking, parkingMode ? forecastHour : 0);
 
   String parkingLabel(int i) => parking.label(i == 2 ? 1 : 3, forecastHour);
   String provider = 'schematic';
@@ -172,6 +173,8 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    unawaited(refreshParking());
+    parkingTimer = Timer.periodic(const Duration(minutes: 1), (_) => refreshParking());
     unawaited(loadMapsConfig(mapSelection));
     rootBundle.loadString('assets/geo.json').then((s) {
       if (!mounted) return;
@@ -592,6 +595,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                 roads: roads,
                 values: values,
                 selected: selected,
+                parkingCars: carLayouts,
                 parkingLabels: parkingMode ? {'2': parkingLabel(2), '3': parkingLabel(3)} :
                     subwayMode ? {for (final i in [0, 1, 4, 5]) '$i': subway.label(i, forecastHour)} : const {},
                 onTap: (i) {
@@ -627,6 +631,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                 children: [
                   const Schematic(),
                   Traffic(roads, values),
+                  ParkingCarsLayer(layouts: carLayouts),
                   MarkerLayer(
                     markers: [
                       for (int i = 0; i < 6; i++)

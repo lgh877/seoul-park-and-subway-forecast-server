@@ -50,6 +50,12 @@
       overlay.onAdd = () => { const canvas=document.createElement('canvas'); canvas.style.cssText='position:absolute;pointer-events:none;'; overlay.getPanes().overlayLayer.appendChild(canvas); h.canvas=canvas; };
       overlay.onRemove = () => { h.canvas?.remove(); h.canvas=null; };
       overlay.draw = () => { gangnamVisibility(h); paint(h,h.clock); }; overlay.setMap(h.map);
+      const cars = new google.maps.OverlayView();
+      h.carOverlay = cars;
+      cars.onAdd = () => { h.carNodes = new Map(); };
+      cars.onRemove = () => { for (const el of h.carNodes.values()) el.remove(); h.carNodes.clear(); };
+      cars.draw = () => drawParkingCars(h);
+      cars.setMap(h.map);
       fit(h,[...points,{lat:37.546,lng:126.902},{lat:37.516,lng:127.033}]);
       h.listeners=[h.map.addListener('zoom_changed',()=>{gangnamVisibility(h);paint(h,h.clock); schedule(h);}),h.map.addListener('idle',()=>{gangnamVisibility(h);paint(h,h.clock);schedule(h);})];
       h.resize = new ResizeObserver(()=>paint(h,h.clock)); h.resize.observe(h.el);
@@ -132,7 +138,29 @@
       h.lastFrame=t;paint(h,h.clock);schedule(h);
     });
   }
-  function repaint(h){paint(h,h.clock);schedule(h);}
+  function drawParkingCars(h) {
+    const overlay=h.carOverlay, nodes=h.carNodes, projection=overlay?.getProjection();
+    if(!nodes||!projection)return;
+    const zoom=h.map.getZoom()??11;
+    const layouts=h.data.parkingCars??[];
+    const keep=new Set();
+    for(const layout of layouts){
+      keep.add(layout.lot);
+      let el=nodes.get(layout.lot);
+      if(!el){
+        el=document.createElement('div');
+        el.style.cssText='position:absolute;pointer-events:none;white-space:pre;font-family:monospace;line-height:1;transform:translate(-50%,-50%);text-align:left;';
+        overlay.getPanes().overlayLayer.appendChild(el);nodes.set(layout.lot,el);
+      }
+      if(el.textContent!==layout.text)el.textContent=layout.text;
+      const p=projection.fromLatLngToDivPixel(new google.maps.LatLng(layout.lat,layout.lng));
+      el.style.display=zoom>=17&&p?'':'none';
+      if(p){el.style.left=p.x+'px';el.style.top=p.y+'px';}
+      el.style.fontSize=(7*Math.pow(2,zoom-17))+'px';
+    }
+    for(const [lot,el] of nodes)if(!keep.has(lot)){el.remove();nodes.delete(lot);}
+  }
+  function repaint(h){drawParkingCars(h);paint(h,h.clock);schedule(h);}
   document.addEventListener('visibilitychange',()=>{if(shared)repaint(shared);});
   function paint(h,t) {
     if(!canPaint(h))return;
