@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 from web_bundle_check import check_bundle
+from web_cache import prepare_user_bundle
 
 ROOT = Path(__file__).resolve().parent
 
@@ -28,6 +29,8 @@ if __name__ == "__main__":
         print("배포 파일 검사 통과")
         sys.exit(0)
     bundles = {name: build(name) for name in names}
+    if "user" in bundles:
+        prepare_user_bundle(bundles["user"])
     for src in bundles.values():
         check_bundle(src)
     for name, src in bundles.items():

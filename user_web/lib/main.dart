@@ -368,18 +368,17 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         foregroundColor: ink,
         surfaceTintColor: Colors.transparent,
         elevation: 2,
-        titleSpacing: 12,
-        title: Row(
-          children: [
-            const Icon(Icons.directions_car, color: blue),
-            const SizedBox(width: 8),
-            Flexible(child: Text(
-              tiny ? '서울 이동 예측' : '지하철 승하차 · 한강공원 주차 예측',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            )),
-            PopupMenuButton<String>(
+        toolbarHeight: size.width < 600 ? 76 : 56,
+        titleSpacing: size.width < 600 ? 8 : 12,
+        title: LayoutBuilder(
+          builder: (context, constraints) {
+            final narrow = constraints.maxWidth < 390;
+            final title = Text(
+              narrow ? '지하철 승하차 ·\n한강공원 주차 예측' : '지하철 승하차 · 한강공원 주차 예측',
+              textAlign: TextAlign.start,
+              style: TextStyle(fontSize: narrow ? 13 : 16, fontWeight: FontWeight.bold, height: 1.15),
+            );
+            final mapMenu = PopupMenuButton<String>(
               tooltip: '지도 제공업체 선택',
               onSelected: selectProvider,
               itemBuilder: (_) => const [
@@ -387,14 +386,32 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                 PopupMenuItem(value: 'schematic', child: Text('모의 지도')),
               ],
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
-                child: tiny ? const Icon(Icons.map_outlined) : Text(
-                  provider == 'google' ? 'Google Maps' : '모의 지도',
-                  style: const TextStyle(fontSize: 12),
+                padding: EdgeInsets.symmetric(horizontal: narrow ? 2 : 8, vertical: narrow ? 6 : 12),
+                child: Text(
+                  provider == 'google' ? 'Google Maps ▾' : '모의 지도 ▾',
+                  style: TextStyle(fontSize: narrow ? 11 : 12, color: blue),
                 ),
               ),
-            ),
-          ],
+            );
+            if (narrow) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: title),
+                  mapMenu,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                const Icon(Icons.directions_car, color: blue),
+                const SizedBox(width: 8),
+                Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: title)),
+                mapMenu,
+              ],
+            );
+          },
         ),
         actions: [
           GestureDetector(
@@ -414,10 +431,14 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
             child: AnimatedBuilder(
               animation: shortcutController,
               builder: (_, __) => TextButton.icon(
-                label: const Text('지점 바로가기', style: TextStyle(fontSize: 12)),
+                label: Text(
+                  size.width < 600 ? '지점\n바로가기' : '지점 바로가기',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: size.width < 600 ? 11 : 12, height: 1.2),
+                ),
                 style: TextButton.styleFrom(
                   foregroundColor: ink,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  padding: EdgeInsets.symmetric(horizontal: size.width < 600 ? 4 : 8),
                 ),
                 iconAlignment: IconAlignment.end,
                 onPressed: () => settleShortcuts(shortcutController.value < .5),

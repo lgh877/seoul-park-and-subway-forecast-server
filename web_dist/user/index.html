@@ -47,14 +47,39 @@
 </head>
 <body>
   <!--
-    You can customize the "flutter_bootstrap.js" script.
+    You can customize the "flutter_bootstrap.js?v=8fa6c90540936803" script.
     This is useful to provide a custom configuration to the Flutter loader
     or to give the user feedback during the initialization process.
 
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
-  <script src="google_map.js"></script>
-  <script src="flutter_bootstrap.js" async></script>
+  <script src="google_map.js?v=c37934b3c5739bda"></script>
+  <script>
+    (async () => {
+      // Only retire workers belonging to this user app, not the admin app.
+      if ('serviceWorker' in navigator) {
+        try {
+          const scope = new URL('.', document.baseURI).href;
+          const registration = await navigator.serviceWorker.getRegistration(scope);
+          if (registration && registration.scope === scope) {
+            const controlled = navigator.serviceWorker.controller;
+            await registration.unregister();
+            if (controlled && !sessionStorage.getItem("user-worker-retired")) {
+              sessionStorage.setItem("user-worker-retired", "1");
+              location.reload();
+              return;
+            }
+          }
+        } catch (error) {
+          console.warn('Legacy service worker cleanup failed', error);
+        }
+      }
+      const script = document.createElement('script');
+      script.src = "flutter_bootstrap.js?v=8fa6c90540936803";
+      script.async = true;
+      document.body.appendChild(script);
+    })();
+  </script>
 </body>
 </html>

@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from web_bundle_check import UnsafeBundle, check_bundle
+from web_cache import UserStaticFiles
 from calendar_utils import calendar_directory, calendar_source, validate_calendar
 
 logger = logging.getLogger(__name__)
@@ -182,4 +183,5 @@ def install_web(app: FastAPI, database, dist=DIST):
                         raise HTTPException(503, "사용자 웹을 다시 빌드하세요. python build_web.py --user-only")
 
                     continue
-            app.mount("/" + name, StaticFiles(directory=path, html=True), name=name)
+            static = UserStaticFiles if name == "user" else StaticFiles
+            app.mount("/" + name, static(directory=path, html=True), name=name)
