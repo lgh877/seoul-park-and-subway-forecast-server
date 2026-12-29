@@ -34,7 +34,11 @@ class Home extends StatefulWidget {
   State<Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<Home> {
+class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
+  late final AnimationController shortcutController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 250),
+  );
   final map = MapController();
   List<Road> roads = [];
   final snapshot = TrafficSnapshot();
@@ -112,9 +116,17 @@ class _HomeState extends State<Home> {
 
   @override
   void dispose() {
+    shortcutController.dispose();
     timer?.cancel();
     map.dispose();
     super.dispose();
+  }
+
+  void settleShortcuts(bool expanded) {
+    shortcutController.animateTo(
+      expanded ? 1.0 : 0.0,
+      curve: Curves.easeOutCubic,
+    );
   }
 
   Future<void> refresh() async {
@@ -290,6 +302,10 @@ class _HomeState extends State<Home> {
     final small = size.width < 720 || size.height < 510;
     final tiny = size.width < 420;
     final compact = !zoomed;
+    final shortcutWidth = (size.width - 24).clamp(0.0, 155.0).toDouble();
+    final safe = MediaQuery.paddingOf(context);
+    final shortcutHeight = (size.height - safe.vertical - kToolbarHeight - 12)
+        .clamp(0.0, 264.0).toDouble();
     Widget panel(Widget child) => PointerInterceptor(
       child: Material(
         elevation: 4,
@@ -299,46 +315,39 @@ class _HomeState extends State<Home> {
         child: child,
       ),
     );
-    Widget nav(int i) => PointerInterceptor(
-      child: SizedBox(
-        width: small ? (size.width - 32) / 4 : 155,
-        child: Material(
-          elevation: 3,
-          color: selected == i ? blue : Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-            side: const BorderSide(color: ink, width: 1.5),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => open(i),
-            hoverColor: const Color(0xffdbeafe),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                vertical: small ? 7 : 11,
-                horizontal: 4,
-              ),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Column(
-                  children: [
-                    Text(
-                      names[i],
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: selected == i ? Colors.white : ink,
-                      ),
-                    ),
-                    Text(
-                      subs[i],
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: selected == i ? Colors.white : ink,
-                      ),
-                    ),
-                  ],
-                ),
+    Widget nav(int i) => SizedBox(
+      width: shortcutWidth,
+      height: 56,
+      child: Material(
+        elevation: 3,
+        color: selected == i ? blue : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: const BorderSide(color: ink, width: 1.5),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            settleShortcuts(false);
+            open(i);
+          },
+          hoverColor: const Color(0xffdbeafe),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(names[i], style: TextStyle(
+                    fontSize: 14, fontWeight: FontWeight.bold,
+                    color: selected == i ? Colors.white : ink,
+                  )),
+                  Text(subs[i], style: TextStyle(
+                    fontSize: 11,
+                    color: selected == i ? Colors.white : ink,
+                  )),
+                ],
               ),
             ),
           ),
@@ -354,7 +363,71 @@ class _HomeState extends State<Home> {
     }
 
     return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        foregroundColor: ink,
+        surfaceTintColor: Colors.transparent,
+        elevation: 2,
+        titleSpacing: 12,
+        title: Row(
+          children: [
+            const Icon(Icons.directions_car, color: blue),
+            const SizedBox(width: 8),
+            Expanded(child: Text(
+              tiny ? '서울 이동 예측' : '지하철 승하차 · 한강공원 주차 예측',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            )),
+          ],
+        ),
+        actions: [
+          PopupMenuButton<String>(
+            tooltip: '지도 제공업체 선택',
+            onSelected: selectProvider,
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'google', child: Text('Google Maps')),
+              PopupMenuItem(value: 'schematic', child: Text('모의 지도')),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+              child: tiny ? const Icon(Icons.map_outlined) : Text(
+                provider == 'google' ? 'Google Maps' : '모의 지도',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragStart: (_) => shortcutController.stop(),
+            onVerticalDragUpdate: (d) {
+              if (shortcutHeight > 0) {
+                shortcutController.value = (shortcutController.value +
+                    (d.primaryDelta ?? 0) / shortcutHeight).clamp(0.0, 1.0).toDouble();
+              }
+            },
+            onVerticalDragEnd: (d) {
+              final speed = d.primaryVelocity ?? 0;
+              settleShortcuts(speed.abs() > 350 ? speed > 0 : shortcutController.value >= .5);
+            },
+            onVerticalDragCancel: () => settleShortcuts(shortcutController.value >= .5),
+            child: AnimatedBuilder(
+              animation: shortcutController,
+              builder: (_, __) => IconButton(
+                tooltip: shortcutController.value > .5 ? '지점 숏컷 접기' : '지점 숏컷 펼치기',
+                onPressed: () => settleShortcuts(shortcutController.value < .5),
+                icon: Transform.rotate(
+                  angle: 3.141592653589793 * shortcutController.value,
+                  child: const Icon(Icons.keyboard_arrow_down),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
       body: SafeArea(
+        top: false,
         child: Stack(
           children: [
             if (provider == 'google')
@@ -417,70 +490,44 @@ class _HomeState extends State<Home> {
                 ],
               ),
             Positioned(
-              top: small ? 7 : 18,
-              left: small ? 7 : 18,
-              right: small ? 7 : null,
-              child: panel(
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(width: 12),
-                    const Icon(
-                      Icons.circle,
-                      color: Color(0xff10b981),
-                      size: 11,
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: const Text(
-                          '지하철 승하차 · 한강공원 주차 예측',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
+              top: 0,
+              right: 12,
+              width: shortcutWidth,
+              child: AnimatedBuilder(
+                animation: shortcutController,
+                builder: (_, __) {
+                  final visible = shortcutHeight * shortcutController.value;
+                  if (visible <= 0 || shortcutWidth <= 0) {
+                    return const SizedBox.shrink();
+                  }
+                  return PointerInterceptor(
+                    child: SizedBox(
+                      width: shortcutWidth,
+                      height: visible,
+                      child: ClipRect(
+                        child: OverflowBox(
+                          alignment: Alignment.topCenter,
+                          minHeight: shortcutHeight,
+                          maxHeight: shortcutHeight,
+                          child: ListView(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            children: [
+                              for (int i = 0; i < 4; i++) ...[
+                                if (i > 0) const SizedBox(height: 8),
+                                nav(i),
+                              ],
+                            ],
                           ),
                         ),
                       ),
                     ),
-                    PopupMenuButton<String>(
-                      tooltip: '지도 제공업체 선택',
-                      onSelected: selectProvider,
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: 'google',
-                          child: Text('Google Maps'),
-                        ),
-                        PopupMenuItem(value: 'schematic', child: Text('모의 지도')),
-                      ],
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Text(
-                          provider == 'google' ? 'Google Maps' : '모의 지도',
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            Positioned(
-              top: small ? 62 : 18,
-              right: small ? 7 : 18,
-              width: small ? null : 155,
-              child: Flex(
-                direction: small ? Axis.horizontal : Axis.vertical,
-                crossAxisAlignment: small
-                    ? CrossAxisAlignment.center
-                    : CrossAxisAlignment.stretch,
-                spacing: small ? 6 : 8,
-                children: [for (int i = 0; i < 4; i++) nav(i)],
+                  );
+                },
               ),
             ),
             if (tileError)
               Positioned(
-                top: small ? 125 : 75,
+                top: 8,
                 left: 10,
                 right: small ? 10 : 190,
                 child: panel(
