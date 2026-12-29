@@ -468,8 +468,12 @@ class _HomeState extends State<Home> {
             Positioned(
               top: small ? 62 : 18,
               right: small ? 7 : 18,
+              width: small ? null : 155,
               child: Flex(
                 direction: small ? Axis.horizontal : Axis.vertical,
+                crossAxisAlignment: small
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.stretch,
                 spacing: small ? 6 : 8,
                 children: [for (int i = 0; i < 4; i++) nav(i)],
               ),

@@ -32,7 +32,7 @@ class _ForecastState extends State<Forecast> {
   String displayTime(DateTime t) =>
       park && t.minute != 0 ? '${stamp(t)} ${t.minute}분' : stamp(t);
   late int line = widget.line, end = math.min(12, limit);
-  int mode = 0, start = 1;
+  int mode = 0;
   int hour = 3;
   final cache = <String, Future<List<Reading>>>{};
   late Future<List<Reading>> data = fetch();
@@ -46,7 +46,6 @@ class _ForecastState extends State<Forecast> {
     if (mounted && line == 2 && rows.length != available) {
       setState(() {
         available = rows.length;
-        start = math.min(start, available);
         end = math.min(end, available);
         hour = math.min(hour, available);
       });
@@ -188,7 +187,7 @@ class _ForecastState extends State<Forecast> {
 
   Widget results(List<Reading> rows) {
     final row = rows[hour - 1];
-    final slice = rows.sublist(start - 1, end);
+    final slice = rows.sublist(0, end);
     const cap = 785;
     return Container(
       padding: const EdgeInsets.all(14),
@@ -348,15 +347,9 @@ class _ForecastState extends State<Forecast> {
                       if (mode == 0)
                         pick(hour, (n) => hour = n)
                       else ...[
-                        pick(start, (n) {
-                          start = n;
-                          end = math.max(n, end);
-                        }),
+                        Text('1', style: bold.copyWith(color: blue, fontSize: 17)),
                         const Text(' ~ '),
-                        pick(end, (n) {
-                          end = n;
-                          start = math.min(n, start);
-                        }),
+                        pick(end, (n) => end = n),
                       ],
                       Text(
                         mode == 1
