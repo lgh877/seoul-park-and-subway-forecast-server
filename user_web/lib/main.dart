@@ -120,20 +120,17 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
 
   String parkingLabel(int i) => parking.label(i == 2 ? 1 : 3, forecastHour);
   String provider = 'schematic';
+  String mapType = 'roadmap';
   String googleKey = '';
   bool tileError = false;
   int mapSelection = 0;
 
   void selectProvider(String value) {
-    final selection = ++mapSelection;
-    if (value == 'google' && googleKey.isEmpty) {
-      unawaited(loadMapsConfig(selection, explicit: true));
-      return;
+    if (!const ['roadmap', 'satellite', 'hybrid'].contains(value)) return;
+    setState(() => mapType = value);
+    if (provider != 'google') {
+      unawaited(loadMapsConfig(++mapSelection, explicit: true));
     }
-    setState(() {
-      provider = value;
-      tileError = false;
-    });
   }
 
   Future<void> loadMapsConfig(int selection, {bool explicit = false}) async {
@@ -506,16 +503,20 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
               style: TextStyle(fontSize: narrow ? 13 : 16, fontWeight: FontWeight.bold, height: 1.15),
             );
             final mapMenu = PopupMenuButton<String>(
-              tooltip: '지도 제공업체 선택',
+              tooltip: '지도 유형 선택',
+              initialValue: mapType,
               onSelected: selectProvider,
               itemBuilder: (_) => const [
-                PopupMenuItem(value: 'google', child: Text('Google Maps')),
-                PopupMenuItem(value: 'schematic', child: Text('모의 지도')),
+                PopupMenuItem(value: 'roadmap', child: Text('일반 지도')),
+                PopupMenuItem(value: 'satellite', child: Text('위성 지도')),
+                PopupMenuItem(value: 'hybrid', child: Text('혼합 지도')),
               ],
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: narrow ? 2 : 8, vertical: narrow ? 6 : 12),
                 child: Text(
-                  provider == 'google' ? 'Google Maps ▾' : '모의 지도 ▾',
+                  provider != 'google' ? '지도 연결 ▾' :
+                      mapType == 'satellite' ? '위성 지도 ▾' :
+                      mapType == 'hybrid' ? '혼합 지도 ▾' : '일반 지도 ▾',
                   style: TextStyle(fontSize: narrow ? 11 : 12, color: blue),
                 ),
               ),
@@ -591,6 +592,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
             if (provider == 'google')
               GoogleMapView(
                 browserKey: googleKey,
+                mapType: mapType,
                 controller: google,
                 roads: roads,
                 values: values,
@@ -732,7 +734,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                               : 'Google Maps 로딩 실패 · API 활성화, 결제, 키 제한 및 네트워크 확인',
                         ),
                         TextButton(
-                          onPressed: () => selectProvider('schematic'),
+                          onPressed: () => setState(() => tileError = false),
                           child: const Text('닫기'),
                         ),
                       ],

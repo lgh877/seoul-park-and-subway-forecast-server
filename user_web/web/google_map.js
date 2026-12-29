@@ -39,7 +39,7 @@
     if(h.map){google.maps.event.trigger(h.map,'resize');repaint(h);return lease;}
     load(key).then(() => {
       if(!h.lease||h.map||h.failed)return;
-      h.map = new google.maps.Map(h.el,{center:{lat:37.52,lng:126.966},zoom:11,minZoom:9,maxZoom:18,disableDefaultUI:true,gestureHandling:'greedy',clickableIcons:false,keyboardShortcuts:true});
+      h.map = new google.maps.Map(h.el,{center:{lat:37.52,lng:126.966},zoom:11,mapTypeId:mapType(h),tilt:0,minZoom:9,maxZoom:18,disableDefaultUI:true,gestureHandling:'greedy',clickableIcons:false,keyboardShortcuts:true});
       h.markers = points.map((position,i)=>{
         const m = new google.maps.Marker({map:h.map,position,title:names[i],label:{text:['강남 2','여의도','P1','P3','신분당'][i],color:'#fff',fontWeight:'bold',fontSize:'12px'},icon:{path:google.maps.SymbolPath.CIRCLE,scale:22,fillColor:'#17283e',fillOpacity:1,strokeColor:colors[i],strokeWeight:3}});
         m.addListener('click',()=>h.tap?.(i)); return m;
@@ -184,9 +184,10 @@
       else if(len>32){ctx.strokeStyle='white';ctx.lineWidth=1.8;ctx.beginPath();ctx.moveTo(len*.58-3,-3);ctx.lineTo(len*.58+3,0);ctx.lineTo(len*.58-3,3);ctx.stroke();}ctx.restore();
     }
   }
+  function mapType(h){return ['roadmap','satellite','hybrid'].includes(h.data.mapType)?h.data.mapType:'roadmap';}
   function current(lease){return lease.h.lease===lease?lease.h:null;}
   window.seoulGoogle={create,
-    update(lease,json){const h=current(lease);if(!h||h.json===json)return;const previous=h.data.selected, previousLabels=JSON.stringify(h.data.parkingLabels);h.json=json;h.data=JSON.parse(json);if(h.map){if(previous!==h.data.selected||previousLabels!==JSON.stringify(h.data.parkingLabels))updateMarkers(h);repaint(h);}},
+    update(lease,json){const h=current(lease);if(!h||h.json===json)return;const previous=h.data.selected, previousLabels=JSON.stringify(h.data.parkingLabels);h.json=json;h.data=JSON.parse(json);if(h.map){const type=mapType(h);if(h.map.getMapTypeId()!==type){h.map.setMapTypeId(type);h.map.setTilt(0);}if(previous!==h.data.selected||previousLabels!==JSON.stringify(h.data.parkingLabels))updateMarkers(h);repaint(h);}},
     move(lease,lat,lng,zoom){const h=current(lease);if(h?.map){h.map.panTo({lat,lng});if(h.map.getZoom()!==zoom)h.map.setZoom(zoom);}},
     zoom(lease,d){const h=current(lease);if(h?.map)h.map.setZoom(Math.max(9,Math.min(18,h.map.getZoom()+d)));},
     fit(lease,json){const h=current(lease);if(h)fit(h,JSON.parse(json));},
