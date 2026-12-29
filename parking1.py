@@ -8,7 +8,7 @@ from threading import Lock
 
 _publish_lock = Lock()
 
-VERSION = "park1-uncapped-v1"
+VERSION = "park1-uncapped-v2"
 OUTPUT = "parking1_forecasts"
 HOUR = timedelta(hours=1)
 

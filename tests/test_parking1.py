@@ -31,6 +31,14 @@ class ParkingOne(unittest.TestCase):
         item = dict(row(3), source_time=None)
         self.assertIn(T, p.select_rows([item], T+timedelta(minutes=4)))
 
+    def test_version_isolation(self):
+        db = Mock()
+        db.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = []
+        self.assertIsNone(p.snapshot(db, T, "base_forecasts"))
+        self.assertEqual(p.VERSION, "park1-uncapped-v2")
+        db.table.return_value.select.return_value.eq.assert_called_once_with(
+            "model_version", "park1-uncapped-v2")
+
     def test_skip_existing(self):
         db, model = Mock(), Mock()
         with patch.object(p, "snapshot", return_value={"origin_ts": T.isoformat()}):
@@ -39,7 +47,7 @@ class ParkingOne(unittest.TestCase):
         model.assert_not_called()
 
     @unittest.skipUnless(sys.version_info[:2] == (3, 14) and
-                         Path("models/park1_uncapped_v1.joblib").exists(), "Python 3.14 and model")
+                         Path("models/park1_uncapped_v2.joblib").exists(), "Python 3.14 and model")
     def test_real_model(self):
         from parking1_model import load
         model = Mock(wraps=load())

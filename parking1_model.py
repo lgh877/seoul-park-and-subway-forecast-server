@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 import sys
 
-SHA = "b3934155a369722d08adc16792d543453cd889e84d77ce6a885117f4117b5fb1"
+SHA = "62c230359732e5d19f4af35f6ca7d9c46aa707ee8414d0dffae44c6a53b50732"
 
 
 @lru_cache(maxsize=1)
@@ -16,7 +16,7 @@ def load():
     if sys.version_info[:2] != (3, 14):
         raise RuntimeError("1주차장 발행에는 Python 3.14가 필요합니다.")
     import joblib
-    path = Path(__file__).parent / "models" / "park1_uncapped_v1.joblib"
+    path = Path(__file__).parent / "models" / "park1_uncapped_v2.joblib"
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != SHA:
         raise ValueError("1주차장 모델 SHA-256 불일치")
