@@ -210,21 +210,25 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   Widget marker(int i, bool compact) {
-    if (parkingMode && (i == 2 || i == 3)) {
-      return Center(child: Material(
-        color: Colors.white, elevation: 4, shape: const StadiumBorder(),
-        child: InkWell(onTap: () => open(i), borderRadius: BorderRadius.circular(30),
-          child: Padding(padding: const EdgeInsets.all(3), child: Row(
-            mainAxisSize: MainAxisSize.min, children: [
-              CircleAvatar(radius: 15, backgroundColor: blue,
-                child: Text(i == 2 ? 'P1' : 'P3', style: const TextStyle(color: Colors.white, fontSize: 11))),
-              const SizedBox(width: 4),
-              Text(parkingLabel(i), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-              const SizedBox(width: 5),
-            ],
+    if (i == 2 || i == 3) {
+      return Stack(clipBehavior: Clip.none, children: [
+        Align(alignment: Alignment.bottomCenter, child: GestureDetector(
+          behavior: HitTestBehavior.opaque, onTap: () => open(i),
+          child: SizedBox(width: 44, height: 56, child: CustomPaint(
+            painter: ParkingPinPainter(selected == i ? const Color(0xff1d4ed8) : blue),
+            child: Align(alignment: const Alignment(0, -.28), child: Text(
+              i == 2 ? 'P1' : 'P3', style: const TextStyle(color: Colors.white,
+                fontSize: 12, fontWeight: FontWeight.bold))),
           )),
+        )),
+        if (parkingMode) Positioned(left: 99, top: 11, child: GestureDetector(
+          onTap: () => open(i), child: Material(color: Colors.white, elevation: 2,
+            shape: StadiumBorder(side: const BorderSide(color: blue)),
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+              child: Text(parkingLabel(i), style: const TextStyle(fontSize: 11,
+                fontWeight: FontWeight.bold))))),
         ),
-      ));
+      ]);
     }
     final c = Color(colors[i]);
     final text = [
@@ -558,9 +562,9 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                       for (int i = 0; i < 5; i++)
                         Marker(
                           point: points[i],
-                          width: parkingMode && (i == 2 || i == 3) ? 150 : (compact ? 80 : 160),
-                          height: 40,
-                          alignment: [
+                          width: (i == 2 || i == 3) ? 150 : (compact ? 80 : 160),
+                          height: (i == 2 || i == 3) ? 56 : 40,
+                          alignment: (i == 2 || i == 3) ? Alignment.bottomCenter : [
                             Alignment.topCenter,
                             Alignment.bottomCenter,
                             Alignment.centerRight,

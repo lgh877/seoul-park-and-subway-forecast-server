@@ -139,3 +139,23 @@ class ParkingComparisonPanel extends StatelessWidget {
     ])),
   ]);
 }
+
+class ParkingPinPainter extends CustomPainter {
+  final Color color;
+  const ParkingPinPainter(this.color);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final x = size.width / 2;
+    final y = size.height;
+    final path = Path()..moveTo(x, 1)
+      ..cubicTo(9, 1, 1, 11, 1, 23)
+      ..cubicTo(1, 36, x, y - 1, x, y - 1)
+      ..cubicTo(x, y - 1, size.width - 1, 36, size.width - 1, 23)
+      ..cubicTo(size.width - 1, 11, size.width - 9, 1, x, 1)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+    canvas.drawPath(path, Paint()..color = Colors.white ..style = PaintingStyle.stroke ..strokeWidth = 2);
+  }
+  @override
+  bool shouldRepaint(covariant ParkingPinPainter oldDelegate) => color != oldDelegate.color;
+}

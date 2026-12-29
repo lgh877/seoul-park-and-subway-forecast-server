@@ -57,13 +57,19 @@
   }
   function updateMarkers(h) {
     h.markers.forEach((m,i)=>{
-      m.setIcon({...m.getIcon(),fillColor:h.data.selected===i?'#2563eb':'#17283e'});
+      const parking=i===2||i===3;
+      const fill=h.data.selected===i?'#1d4ed8':'#2563eb';
+      if(parking) {
+        m.setIcon({path:'M 0,-54 C -13,-54 -21,-44 -21,-32 C -21,-19 0,0 0,0 C 0,0 21,-19 21,-32 C 21,-44 13,-54 0,-54 Z',scale:1,anchor:new google.maps.Point(0,0),labelOrigin:new google.maps.Point(0,-33),fillColor:fill,fillOpacity:1,strokeColor:'#ffffff',strokeWeight:2});
+      } else {
+        m.setIcon({...m.getIcon(),fillColor:h.data.selected===i?'#2563eb':'#17283e'});
+      }
       const text=h.data.parkingLabels?.[i];
       if(!h.badges)h.badges={};
       if(text && !h.badges[i]) {
         const badge=new google.maps.OverlayView();
         badge.onAdd=()=>{const el=document.createElement('div');el.style.cssText='position:absolute;background:white;color:#17283e;border:1px solid #2563eb;border-radius:12px;padding:4px 7px;font:bold 12px sans-serif;white-space:nowrap;pointer-events:none;';badge.el=el;badge.getPanes().overlayLayer.appendChild(el);};
-        badge.draw=()=>{const p=badge.getProjection()?.fromLatLngToDivPixel(m.getPosition());if(p&&badge.el){badge.el.style.left=(p.x+24)+'px';badge.el.style.top=(p.y-12)+'px';badge.el.textContent=badge.text;}};
+        badge.draw=()=>{const p=badge.getProjection()?.fromLatLngToDivPixel(m.getPosition());if(p&&badge.el){badge.el.style.left=(p.x+24)+'px';badge.el.style.top=(p.y-45)+'px';badge.el.textContent=badge.text;}};
         badge.onRemove=()=>badge.el?.remove();
         badge.text=text;h.badges[i]=badge;badge.setMap(h.map);
       } else if(text) {h.badges[i].text=text;h.badges[i].draw();}
