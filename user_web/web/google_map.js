@@ -68,8 +68,8 @@
       if(!h.badges)h.badges={};
       if(text && !h.badges[i]) {
         const badge=new google.maps.OverlayView();
-        badge.onAdd=()=>{const el=document.createElement('div');el.style.cssText='position:absolute;background:white;color:#17283e;border:1px solid #2563eb;border-radius:12px;padding:4px 7px;font:bold 12px sans-serif;white-space:nowrap;pointer-events:none;';badge.el=el;badge.getPanes().overlayLayer.appendChild(el);};
-        badge.draw=()=>{const p=badge.getProjection()?.fromLatLngToDivPixel(m.getPosition());if(p&&badge.el){badge.el.style.left=(p.x+24)+'px';badge.el.style.top=(p.y-45)+'px';badge.el.textContent=badge.text;}};
+        badge.onAdd=()=>{const el=document.createElement('div');el.style.cssText='position:absolute;background:white;color:#17283e;border:1px solid #2563eb;border-radius:12px;padding:4px 7px;font:bold 12px sans-serif;white-space:pre;pointer-events:none;';badge.el=el;badge.getPanes().overlayLayer.appendChild(el);};
+        badge.draw=()=>{const p=badge.getProjection()?.fromLatLngToDivPixel(m.getPosition());if(p&&badge.el){badge.el.style.left=(p.x+24)+'px';badge.el.style.top=(p.y-(parking?45:22))+'px';badge.el.textContent=badge.text;}};
         badge.onRemove=()=>badge.el?.remove();
         badge.text=text;h.badges[i]=badge;badge.setMap(h.map);
       } else if(text) {h.badges[i].text=text;h.badges[i].draw();}

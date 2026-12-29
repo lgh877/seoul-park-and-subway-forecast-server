@@ -9,6 +9,7 @@ import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 import 'data.dart';
 import 'parking_comparison.dart';
+import 'subway_preview.dart';
 import 'traffic.dart';
 import 'traffic_snapshot.dart';
 import 'schematic.dart';
@@ -51,13 +52,41 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   bool zoomed = false;
   final google = GoogleMapController();
   bool parkingMode = false;
+  bool subwayMode = false;
+  final subway = SubwayPreview();
+  Timer? subwayTimer;
+
+  void toggleSubway() {
+    final enable = !subwayMode;
+    parkingTimer?.cancel();
+    subwayTimer?.cancel();
+    setState(() {
+      parkingMode = false;
+      subwayMode = enable;
+      forecastHour = enable ? 1 : 0;
+    });
+    if (enable) {
+      refreshSubway();
+      subwayTimer = Timer.periodic(const Duration(minutes: 1), (_) => refreshSubway());
+    }
+  }
+
+  Future<void> refreshSubway() async {
+    await subway.refresh(() {
+      if (mounted && subwayMode) setState(() {});
+    });
+  }
+
+  bool subwayMarker(int i) => subwayMode && (i == 0 || i == 1 || i == 4);
   bool comparisonFolded = false;
   int forecastHour = 0;
   final parking = ParkingComparisonData();
   Timer? parkingTimer;
 
   void toggleParking() {
+    subwayTimer?.cancel();
     setState(() {
+      subwayMode = false;
       parkingMode = !parkingMode;
       comparisonFolded = false;
       forecastHour = 0;
@@ -143,6 +172,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
+    subwayTimer?.cancel();
     parkingTimer?.cancel();
     shortcutController.dispose();
     timer?.cancel();
@@ -210,6 +240,25 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   Widget marker(int i, bool compact) {
+    if (subwayMarker(i)) {
+      return Stack(clipBehavior: Clip.none, children: [
+        Align(alignment: Alignment.center, child: GestureDetector(
+          onTap: () => open(i), child: Container(
+            width: 54, height: 44, alignment: Alignment.center,
+            decoration: BoxDecoration(color: selected == i ? blue : ink,
+              shape: BoxShape.circle, border: Border.all(color: Color(colors[i]), width: 3)),
+            child: Text(i == 0 ? '강남 2' : i == 1 ? '여의도' : '신분당',
+              style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+          ),
+        )),
+        Positioned(left: 138, top: 0, child: GestureDetector(onTap: () => open(i),
+          child: Material(color: Colors.white, elevation: 2, borderRadius: BorderRadius.circular(8),
+            child: Padding(padding: const EdgeInsets.all(5), child: Text(subway.label(i, forecastHour),
+              style: const TextStyle(fontSize: 10, height: 1.2, fontWeight: FontWeight.bold))),
+          ),
+        )),
+      ]);
+    }
     if (i == 2 || i == 3) {
       return Stack(clipBehavior: Clip.none, children: [
         Align(alignment: Alignment.bottomCenter, child: GestureDetector(
@@ -354,7 +403,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     final safe = MediaQuery.paddingOf(context);
     final dialBelow = size.width < 1050;
     final toolbar = size.width < 600 ? 76.0 : 56.0;
-    final dialHeight = parkingMode && dialBelow ? 60.0 : 0.0;
+    final dialHeight = (parkingMode || subwayMode) && dialBelow ? 60.0 : 0.0;
     final shortcutHeight = (size.height - safe.vertical - toolbar - dialHeight - 12)
         .clamp(0.0, 264.0).toDouble();
     Widget panel(Widget child) => PointerInterceptor(
@@ -418,6 +467,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         bottom: dialHeight == 0 ? null : PreferredSize(
           preferredSize: Size.fromHeight(dialHeight),
           child: SizedBox(height: dialHeight, child: ParkingTimeDial(
+            key: ValueKey(subwayMode), minHour: subwayMode ? 1 : 0, maxHour: subwayMode ? 48 : 6,
             hour: forecastHour, onChanged: (h) => setState(() => forecastHour = h),
           )),
         ),
@@ -471,9 +521,10 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
           },
         ),
         actions: [
-          if (parkingMode && !dialBelow)
+          if ((parkingMode || subwayMode) && !dialBelow)
             SizedBox(width: 390, child: ParkingTimeDial(
-              hour: forecastHour, onChanged: (h) => setState(() => forecastHour = h),
+              key: ValueKey(subwayMode), minHour: subwayMode ? 1 : 0, maxHour: subwayMode ? 48 : 6,
+            hour: forecastHour, onChanged: (h) => setState(() => forecastHour = h),
             )),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -524,7 +575,8 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                 roads: roads,
                 values: values,
                 selected: selected,
-                parkingLabels: parkingMode ? {'2': parkingLabel(2), '3': parkingLabel(3)} : const {},
+                parkingLabels: parkingMode ? {'2': parkingLabel(2), '3': parkingLabel(3)} :
+                    subwayMode ? {for (final i in [0, 1, 4]) '$i': subway.label(i, forecastHour)} : const {},
                 onTap: (i) {
                   open(i);
                 },
@@ -562,9 +614,9 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                       for (int i = 0; i < 5; i++)
                         Marker(
                           point: points[i],
-                          width: (i == 2 || i == 3) ? 150 : (compact ? 80 : 160),
-                          height: (i == 2 || i == 3) ? 56 : 40,
-                          alignment: (i == 2 || i == 3) ? Alignment.bottomCenter : [
+                          width: subwayMarker(i) ? 220 : (i == 2 || i == 3) ? 150 : (compact ? 80 : 160),
+                          height: subwayMarker(i) ? (i == 1 ? 100 : 60) : (i == 2 || i == 3) ? 56 : 40,
+                          alignment: subwayMarker(i) ? Alignment.center : (i == 2 || i == 3) ? Alignment.bottomCenter : [
                             Alignment.topCenter,
                             Alignment.bottomCenter,
                             Alignment.centerRight,
@@ -583,7 +635,10 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                   style: TextButton.styleFrom(backgroundColor: parkingMode ? blue : Colors.white,
                     foregroundColor: parkingMode ? Colors.white : ink),
                   icon: const Icon(Icons.local_parking), label: const Text('주차장')),
-                const TextButton(onPressed: null, child: Text('지하철')),
+                TextButton.icon(onPressed: toggleSubway,
+                  style: TextButton.styleFrom(backgroundColor: subwayMode ? blue : Colors.white,
+                    foregroundColor: subwayMode ? Colors.white : ink),
+                  icon: const Icon(Icons.train), label: const Text('지하철')),
               ],
             ))),
             if (parkingMode)

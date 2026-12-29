@@ -47,9 +47,9 @@ class ParkingComparisonData {
 }
 
 class ParkingTimeDial extends StatefulWidget {
-  final int hour;
+  final int hour, minHour, maxHour;
   final ValueChanged<int> onChanged;
-  const ParkingTimeDial({super.key, required this.hour, required this.onChanged});
+  const ParkingTimeDial({super.key, required this.hour, this.minHour = 0, this.maxHour = 6, required this.onChanged});
   @override State<ParkingTimeDial> createState() => _ParkingTimeDialState();
 }
 class _ParkingTimeDialState extends State<ParkingTimeDial> with SingleTickerProviderStateMixin {
@@ -60,7 +60,7 @@ class _ParkingTimeDialState extends State<ParkingTimeDial> with SingleTickerProv
   Duration previous = Duration.zero;
   static const extent = 82.0;
   void update(double p) {
-    setState(() => position = p.clamp(0.0, 6.0).toDouble());
+    setState(() => position = p.clamp(widget.minHour.toDouble(), widget.maxHour.toDouble()).toDouble());
     final h = position.round();
     if (h != widget.hour) widget.onChanged(h);
   }
@@ -83,19 +83,19 @@ class _ParkingTimeDialState extends State<ParkingTimeDial> with SingleTickerProv
     final speed = math.max(0.0, velocity.abs() * math.exp(-math.ln2 * dt) - .15 * dt);
     velocity = velocity.sign * speed;
     update(next);
-    if (next <= 0 || next >= 6 || speed < .12) { velocity = 0; target = position.roundToDouble(); }
+    if (next <= widget.minHour || next >= widget.maxHour || speed < .12) { velocity = 0; target = position.roundToDouble(); }
   }
   @override void dispose() { ticker.dispose(); super.dispose(); }
   @override Widget build(BuildContext context) => Row(children: [
     const Padding(padding: EdgeInsets.symmetric(horizontal: 6), child: Text('예측 시간', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
-    IconButton(tooltip: '이전 시간', onPressed: widget.hour > 0 ? () => start(0, snap: (widget.hour - 1).toDouble()) : null, icon: const Icon(Icons.chevron_left), constraints: const BoxConstraints(minWidth: 28, minHeight: 40), padding: EdgeInsets.zero),
+    IconButton(tooltip: '이전 시간', onPressed: widget.hour > widget.minHour ? () => start(0, snap: (widget.hour - 1).toDouble()) : null, icon: const Icon(Icons.chevron_left), constraints: const BoxConstraints(minWidth: 28, minHeight: 40), padding: EdgeInsets.zero),
     Expanded(child: Listener(onPointerDown: (_) => stop(), child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       onHorizontalDragUpdate: (d) => update(position - d.delta.dx / extent),
       onHorizontalDragEnd: (d) => start(-(d.primaryVelocity ?? 0) / extent),
       onHorizontalDragCancel: () => start(0, snap: position.roundToDouble()),
       child: LayoutBuilder(builder: (context, c) => ClipRect(child: SizedBox(height: 46, child: Stack(children: [
-        for (int h = 0; h <= 6; h++) Positioned(
+        for (int h = widget.minHour; h <= widget.maxHour; h++) Positioned(
           left: c.maxWidth / 2 + (h - position) * extent - extent / 2,
           width: extent, top: 3, bottom: 3,
           child: Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: Material(
@@ -108,7 +108,7 @@ class _ParkingTimeDialState extends State<ParkingTimeDial> with SingleTickerProv
         ),
       ])))),
     ))),
-    IconButton(tooltip: '다음 시간', onPressed: widget.hour < 6 ? () => start(0, snap: (widget.hour + 1).toDouble()) : null, icon: const Icon(Icons.chevron_right), constraints: const BoxConstraints(minWidth: 28, minHeight: 40), padding: EdgeInsets.zero),
+    IconButton(tooltip: '다음 시간', onPressed: widget.hour < widget.maxHour ? () => start(0, snap: (widget.hour + 1).toDouble()) : null, icon: const Icon(Icons.chevron_right), constraints: const BoxConstraints(minWidth: 28, minHeight: 40), padding: EdgeInsets.zero),
   ]);
 }
 
