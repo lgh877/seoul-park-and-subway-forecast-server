@@ -299,9 +299,9 @@ class _HomeState extends State<Home> {
         child: child,
       ),
     );
-    Widget nav(int i) => SizedBox(
-      width: small ? (size.width - 32) / 4 : 155,
-      child: PointerInterceptor(
+    Widget nav(int i) => PointerInterceptor(
+      child: SizedBox(
+        width: small ? (size.width - 32) / 4 : 155,
         child: Material(
           elevation: 3,
           color: selected == i ? blue : Colors.white,
