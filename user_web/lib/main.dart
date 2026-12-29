@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 import 'data.dart';
+import 'parking_comparison.dart';
 import 'traffic.dart';
 import 'traffic_snapshot.dart';
 import 'schematic.dart';
@@ -49,6 +50,32 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   int selected = -1;
   bool zoomed = false;
   final google = GoogleMapController();
+  bool parkingMode = false;
+  bool comparisonFolded = false;
+  int forecastHour = 0;
+  final parking = ParkingComparisonData();
+  Timer? parkingTimer;
+
+  void toggleParking() {
+    setState(() {
+      parkingMode = !parkingMode;
+      comparisonFolded = false;
+      forecastHour = 0;
+    });
+    parkingTimer?.cancel();
+    if (parkingMode) {
+      refreshParking();
+      parkingTimer = Timer.periodic(const Duration(minutes: 1), (_) => refreshParking());
+    }
+  }
+
+  Future<void> refreshParking() async {
+    await parking.refresh(() {
+      if (mounted && parkingMode) setState(() {});
+    });
+  }
+
+  String parkingLabel(int i) => parking.label(i == 2 ? 1 : 3, forecastHour);
   String provider = 'schematic';
   String googleKey = '';
   bool tileError = false;
@@ -116,6 +143,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
+    parkingTimer?.cancel();
     shortcutController.dispose();
     timer?.cancel();
     map.dispose();
@@ -182,6 +210,22 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   Widget marker(int i, bool compact) {
+    if (parkingMode && (i == 2 || i == 3)) {
+      return Center(child: Material(
+        color: Colors.white, elevation: 4, shape: const StadiumBorder(),
+        child: InkWell(onTap: () => open(i), borderRadius: BorderRadius.circular(30),
+          child: Padding(padding: const EdgeInsets.all(3), child: Row(
+            mainAxisSize: MainAxisSize.min, children: [
+              CircleAvatar(radius: 15, backgroundColor: blue,
+                child: Text(i == 2 ? 'P1' : 'P3', style: const TextStyle(color: Colors.white, fontSize: 11))),
+              const SizedBox(width: 4),
+              Text(parkingLabel(i), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+              const SizedBox(width: 5),
+            ],
+          )),
+        ),
+      ));
+    }
     final c = Color(colors[i]);
     final text = [
       '강남역 (2호선)',
@@ -304,7 +348,10 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     final compact = !zoomed;
     final shortcutWidth = (size.width - 24).clamp(0.0, 155.0).toDouble();
     final safe = MediaQuery.paddingOf(context);
-    final shortcutHeight = (size.height - safe.vertical - kToolbarHeight - 12)
+    final dialBelow = size.width < 1050;
+    final toolbar = size.width < 600 ? 76.0 : 56.0;
+    final dialHeight = parkingMode && dialBelow ? 60.0 : 0.0;
+    final shortcutHeight = (size.height - safe.vertical - toolbar - dialHeight - 12)
         .clamp(0.0, 264.0).toDouble();
     Widget panel(Widget child) => PointerInterceptor(
       child: Material(
@@ -364,6 +411,12 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
 
     return Scaffold(
       appBar: AppBar(
+        bottom: dialHeight == 0 ? null : PreferredSize(
+          preferredSize: Size.fromHeight(dialHeight),
+          child: SizedBox(height: dialHeight, child: ParkingTimeDial(
+            hour: forecastHour, onChanged: (h) => setState(() => forecastHour = h),
+          )),
+        ),
         backgroundColor: Colors.white,
         foregroundColor: ink,
         surfaceTintColor: Colors.transparent,
@@ -414,6 +467,10 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
           },
         ),
         actions: [
+          if (parkingMode && !dialBelow)
+            SizedBox(width: 390, child: ParkingTimeDial(
+              hour: forecastHour, onChanged: (h) => setState(() => forecastHour = h),
+            )),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onVerticalDragStart: (_) => shortcutController.stop(),
@@ -463,6 +520,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                 roads: roads,
                 values: values,
                 selected: selected,
+                parkingLabels: parkingMode ? {'2': parkingLabel(2), '3': parkingLabel(3)} : const {},
                 onTap: (i) {
                   open(i);
                 },
@@ -500,7 +558,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                       for (int i = 0; i < 5; i++)
                         Marker(
                           point: points[i],
-                          width: compact ? 80 : 160,
+                          width: parkingMode && (i == 2 || i == 3) ? 150 : (compact ? 80 : 160),
                           height: 40,
                           alignment: [
                             Alignment.topCenter,
@@ -514,6 +572,29 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                     ],
                   ),
                 ],
+              ),
+            Positioned(top: 8, left: 8, child: panel(Row(
+              mainAxisSize: MainAxisSize.min, children: [
+                TextButton.icon(onPressed: toggleParking,
+                  style: TextButton.styleFrom(backgroundColor: parkingMode ? blue : Colors.white,
+                    foregroundColor: parkingMode ? Colors.white : ink),
+                  icon: const Icon(Icons.local_parking), label: const Text('주차장')),
+                const TextButton(onPressed: null, child: Text('지하철')),
+              ],
+            ))),
+            if (parkingMode)
+              Positioned(
+                left: 8,
+                right: small ? 8 : null,
+                top: small ? null : 62,
+                bottom: small ? 112 : null,
+                width: small ? null : 320,
+                child: panel(ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: (size.height * (small ? .40 : .65)).clamp(80.0, 550.0).toDouble()),
+                  child: ParkingComparisonPanel(data: parking, hour: forecastHour,
+                    folded: comparisonFolded, onFold: () => setState(() => comparisonFolded = !comparisonFolded),
+                    onClose: toggleParking, onDetail: (lot) => open(lot == 1 ? 2 : 3)),
+                )),
               ),
             Positioned(
               top: 0,

@@ -55,7 +55,21 @@
     }).catch(e=>{console.error(e);h.failed=true;fail(h);});
     return lease;
   }
-  function updateMarkers(h) { h.markers.forEach((m,i)=>m.setIcon({...m.getIcon(),fillColor:h.data.selected===i?'#2563eb':'#17283e'})); }
+  function updateMarkers(h) {
+    h.markers.forEach((m,i)=>{
+      m.setIcon({...m.getIcon(),fillColor:h.data.selected===i?'#2563eb':'#17283e'});
+      const text=h.data.parkingLabels?.[i];
+      if(!h.badges)h.badges={};
+      if(text && !h.badges[i]) {
+        const badge=new google.maps.OverlayView();
+        badge.onAdd=()=>{const el=document.createElement('div');el.style.cssText='position:absolute;background:white;color:#17283e;border:1px solid #2563eb;border-radius:12px;padding:4px 7px;font:bold 12px sans-serif;white-space:nowrap;pointer-events:none;';badge.el=el;badge.getPanes().overlayLayer.appendChild(el);};
+        badge.draw=()=>{const p=badge.getProjection()?.fromLatLngToDivPixel(m.getPosition());if(p&&badge.el){badge.el.style.left=(p.x+24)+'px';badge.el.style.top=(p.y-12)+'px';badge.el.textContent=badge.text;}};
+        badge.onRemove=()=>badge.el?.remove();
+        badge.text=text;h.badges[i]=badge;badge.setMap(h.map);
+      } else if(text) {h.badges[i].text=text;h.badges[i].draw();}
+      else if(h.badges[i]) {h.badges[i].setMap(null);delete h.badges[i];}
+    });
+  }
   function canPaint(h) { return !!(h.lease && h.visible && !document.hidden && h.el.isConnected); }
   function canAnimate(h) { return canPaint(h) && h.enabled && h.map && h.map.getZoom()>=14 && !h.data.reducedMotion && h.data.roads.some(r=>r.density>0); }
   function schedule(h) {
@@ -94,7 +108,7 @@
   }
   function current(lease){return lease.h.lease===lease?lease.h:null;}
   window.seoulGoogle={create,
-    update(lease,json){const h=current(lease);if(!h||h.json===json)return;const previous=h.data.selected;h.json=json;h.data=JSON.parse(json);if(h.map){if(previous!==h.data.selected)updateMarkers(h);repaint(h);}},
+    update(lease,json){const h=current(lease);if(!h||h.json===json)return;const previous=h.data.selected, previousLabels=JSON.stringify(h.data.parkingLabels);h.json=json;h.data=JSON.parse(json);if(h.map){if(previous!==h.data.selected||previousLabels!==JSON.stringify(h.data.parkingLabels))updateMarkers(h);repaint(h);}},
     move(lease,lat,lng,zoom){const h=current(lease);if(h?.map){h.map.panTo({lat,lng});if(h.map.getZoom()!==zoom)h.map.setZoom(zoom);}},
     zoom(lease,d){const h=current(lease);if(h?.map)h.map.setZoom(Math.max(9,Math.min(18,h.map.getZoom()+d)));},
     fit(lease,json){const h=current(lease);if(h)fit(h,JSON.parse(json));},
