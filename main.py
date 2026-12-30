@@ -14,7 +14,6 @@ import joblib
 import numpy as np
 import pandas as pd
 import requests
-from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Path as PathParam, Query
 from fastapi.responses import JSONResponse
@@ -599,46 +598,53 @@ def load_station_predictions(station: str, horizon_hours: int) -> tuple[Forecast
 import forecast_latest
 
 
+def workflow_sync_status(expected=None):
+    """Read collector status from Supabase; never start a collector here."""
+    expected = expected or get_latest_available_traffic_hour()
+    states = {group: {**state, "status": "loading", "progress_pct": 0.0,
+                      "done_hours": 0, "latest_traffic_ts": None,
+                      "message": "GitHub Actions 데이터 동기화 대기 중"}
+              for group, state in SYNC_STATE.items()}
+    try:
+        rows = (ui_database().table("sync_status")
+                .select("station_group,status,progress_pct,done_hours,total_hours,message,latest_traffic_ts")
+                .execute().data or [])
+        for row in rows:
+            group = row["station_group"]
+            if group not in states:
+                continue
+            state = states[group]
+            state.update({k: v for k, v in row.items() if k != "station_group"})
+            if state["status"] == "ready":
+                latest = state["latest_traffic_ts"]
+                if not latest or forecast_latest.stamp(latest) != expected:
+                    state.update(status="loading", progress_pct=0.0, done_hours=0,
+                                 message="새 시간대 GitHub Actions 동기화 대기 중")
+    except Exception:
+        logger.exception("Workflow sync status read failed")
+        for state in states.values():
+            state.update(status="error", message="Supabase 동기화 상태 조회 실패")
+    return states
+
+
 def compute_ready_subway(station, expected):
     group = "gangnam" if station == "gangnam_line2" else STATION_GROUPS[station]
-    if (SYNC_STATE[group]["status"] != "ready" or SYNC_LOCKS[group].locked()
-            or SYNC_STATE[group]["latest_traffic_ts"] != to_kst_iso(expected)):
-        raise ForecastDataUnavailable("교통량 동기화 대기 중")
+    if workflow_sync_status(expected)[group]["status"] != "ready":
+        raise ForecastDataUnavailable("GitHub Actions 교통량 동기화 대기 중")
     return compute_station_predictions(station, 48)
-
-
-scheduler = BackgroundScheduler(timezone=KST)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # UI snapshots only read Supabase. Collection belongs to sync_job.py.
     ui = TrafficSnapshots(STATION_CONFIG, ui_database, get_latest_available_traffic_hour)
     app.state.traffic_ui = ui
     ui_task = asyncio.create_task(ui.run())
-    # Existing startup weather refresh also must not block the UI task.
-    await asyncio.to_thread(refresh_all_weather)
-
-    for group in STATION_CONFIG:
-        threading.Thread(
-            target=sync_traffic_for_station,
-            args=(group, True),
-            daemon=True,
-        ).start()
-
-    scheduler.add_job(
-        hourly_scheduled_job,
-        trigger="cron",
-        minute=2,
-        id="hourly_weather_and_traffic_sync",
-        replace_existing=True,
-    )
-    scheduler.start()
     try:
         yield
     finally:
         ui.stop.set()
         await ui_task
-        scheduler.shutdown(wait=False)
 
 
 app = FastAPI(title="서울 지하철 혼잡도 실시간 데이터 백엔드", lifespan=lifespan)
@@ -667,10 +673,11 @@ app.include_router(line2_router)
 
 @app.get("/api/status")
 def get_all_status():
-    overall = "ready" if all(v["status"] == "ready" for v in SYNC_STATE.values()) else "loading"
-    if any(v["status"] == "error" for v in SYNC_STATE.values()):
+    states = workflow_sync_status()
+    overall = "ready" if all(v["status"] == "ready" for v in states.values()) else "loading"
+    if any(v["status"] == "error" for v in states.values()):
         overall = "error"
-    return {"overall_status": overall, "stations": SYNC_STATE}
+    return {"overall_status": overall, "stations": states}
 
 
 @app.get("/api/predict-inputs/{station_group}")
@@ -678,7 +685,7 @@ def get_station_ready_inputs(station_group: str):
     if station_group not in STATION_CONFIG:
         raise HTTPException(status_code=404, detail="station_group은 'yeouido' 또는 'gangnam'이어야 합니다.")
 
-    st = SYNC_STATE[station_group]
+    st = workflow_sync_status()[station_group]
     if st["status"] != "ready":
         return JSONResponse(
             status_code=202,
