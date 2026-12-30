@@ -115,6 +115,12 @@ def publish(db, now, model):
     return bool(inserted)
 
 
+def publish_latest(db):
+    from parking1_model import forecast
+    with _publish_lock:
+        return publish(db, datetime.now(KST), forecast)
+
+
 def install(app, database):
     from fastapi import HTTPException
     from fastapi.responses import JSONResponse
@@ -125,17 +131,14 @@ def install(app, database):
     @app.get("/api/predict/yeouido_parking1")
     def forecast_parking1():
         try:
-            with _publish_lock:
-                db = database()
-                now = datetime.now(KST)
-                origin = hour(now)
-                row = snapshot(db, origin, fields)
-                if row is None:
-                    publish(db, now, forecast)
-                    row = snapshot(db, origin, fields)
-                stale = row is None
-                if stale:
-                    row = snapshot(db, origin - HOUR, fields)
+            db = database()
+            now = datetime.now(KST)
+            origin = hour(now)
+            rows = (db.table(OUTPUT).select(fields).eq("model_version", VERSION)
+                    .lte("origin_ts", origin.isoformat()).order("origin_ts", desc=True)
+                    .limit(1).execute().data)
+            row = rows[0] if rows else None
+            stale = row is None or dt(row["origin_ts"]) != origin
         except Exception:
             logging.exception("1주차장 예측 실행 또는 조회 오류")
             raise HTTPException(503, "1주차장 모델 환경 및 저장소를 확인하세요.") from None

@@ -162,8 +162,7 @@ def recent(db, now):
 
 
 def install(app, database):
-    lock = threading.Lock()
-    cached = {}
+    from forecast_latest import read
 
     @app.get("/api/predict/yeouido_parking{lot}/current")
     def current(lot: int):
@@ -184,20 +183,9 @@ def install(app, database):
 
     @app.get("/api/predict/yeouido_parking3")
     def forecast_parking3():
-        with lock:
-            try:
-                now = datetime.now(KST)
-                if (time.monotonic() >= cached.get("until", 0) or
-                        now-dt(cached["data"]["origin_ts"]) >= timedelta(hours=1)):
-                    models()
-                    cached["data"] = predict(recent(database(), now), now)
-                    cached["until"] = time.monotonic() + 30
-                return JSONResponse(cached["data"], headers={"Cache-Control": "no-store"})
-            except (Unavailable, CalendarUnavailable) as exc:
-                raise HTTPException(503, str(exc)) from exc
-            except Exception:
-                log.exception("P3 prediction unavailable")
-                raise HTTPException(503, "3주차장 데이터베이스와 모델 설정을 확인하세요.") from None
+        origin = datetime.now(KST).replace(minute=0, second=0, microsecond=0)
+        return JSONResponse(read(database(), "yeouido_parking3", 6, origin),
+                            headers={"Cache-Control": "no-store"})
 
 
 if __name__ == "__main__":

@@ -70,20 +70,27 @@ async def post_line2(request: Request):
         as_of=parse_hour(body["as_of"]) if "as_of" in body else None
     except (ValueError,TypeError,OverflowError):
         return error(400,"INVALID_REQUEST","요청 본문과 시간대를 포함한 정시를 확인하세요.")
+    import main
+    from forecast_latest import read
+    from fastapi import HTTPException
+    from starlette.concurrency import run_in_threadpool
     try:
-        origin,traffic,weather=load_inputs(as_of)
-    except ValueError as exc:
-        return error(400,"INVALID_REQUEST",str(exc))
-    except RuntimeError as exc:
-        return error(503,"INPUT_UNAVAILABLE",str(exc))
+        result = await run_in_threadpool(lambda: read(main.ui_database(), "gangnam_line2", 48,
+                                                       main.get_latest_available_traffic_hour()))
+    except HTTPException as exc:
+        return error(exc.status_code,"INPUT_UNAVAILABLE",str(exc.detail))
+    origin = parse_hour(result["origin_ts"])
+    if as_of is not None and as_of != origin:
+        return error(422,"ORIGIN_UNAVAILABLE","최신 예측 기준시각만 조회할 수 있습니다.")
     if any(not 1 <= (t-origin)/pd.Timedelta(hours=1) <= 48 for t in times):
         return error(422,"TARGET_OUT_OF_RANGE","목표 시각은 기준 시각에서 1~48시간 이내여야 합니다.")
-    from calendar_utils import CalendarUnavailable
-    try:
-        predictions=predict(traffic,weather,origin,sorted(times))
-    except CalendarUnavailable as exc:
-        return error(503,"CALENDAR_UNAVAILABLE",str(exc))
-    return {"station_id":"0222","as_of":origin.tz_localize("Asia/Seoul").isoformat(),"predictions":predictions}
+    predictions = []
+    for t in sorted(times):
+        row = result["forecasts"][int((t-origin)/pd.Timedelta(hours=1))-1]
+        predictions.append({k:v for k,v in row.items() if k not in
+                            ("target_ts", "boarding_pred", "alighting_pred", "horizon")})
+    return {"station_id":"0222","as_of":result["origin_ts"],"predictions":predictions,
+            "stale":result["stale"]}
 
 def get_line2(horizon_hours: int=6):
     if not 1 <= horizon_hours <= 48:
