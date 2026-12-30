@@ -13,7 +13,7 @@ log = logging.getLogger(__name__)
 
 @lru_cache(maxsize=1)
 def road():
-    return json.loads((Path(__file__).parent/'models/parking3_road_profile.json').read_text())
+    return json.loads((Path(__file__).parent/'models/parking3_road_profile.json').read_text(encoding="utf-8"))
 
 def kind(t, special):
     return 6 if t.date().isoformat() in special else max(4,t.weekday())
