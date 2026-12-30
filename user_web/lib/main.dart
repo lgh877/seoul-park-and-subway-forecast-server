@@ -112,7 +112,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     if (!mounted || !parkingPageVisible) return;
     await parking.refresh(() {
       if (mounted) setState(() {});
-    });
+    }, includeForecasts: parkingMode);
   }
 
   List<Map<String, dynamic>> get carLayouts => parkingCars.layouts(

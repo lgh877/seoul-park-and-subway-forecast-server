@@ -162,7 +162,7 @@ def recent(db, now):
 
 
 def install(app, database):
-    from forecast_latest import read
+    from forecast_latest import ensure
 
     @app.get("/api/predict/yeouido_parking{lot}/current")
     def current(lot: int):
@@ -183,8 +183,13 @@ def install(app, database):
 
     @app.get("/api/predict/yeouido_parking3")
     def forecast_parking3():
-        origin = datetime.now(KST).replace(minute=0, second=0, microsecond=0)
-        return JSONResponse(read(database(), "yeouido_parking3", 6, origin),
+        db = database()
+        def compute(expected):
+            now = datetime.now(KST)
+            return predict(recent(db, now), now)
+        return JSONResponse(ensure(db, "yeouido_parking3", 6,
+                                   lambda: datetime.now(KST).replace(minute=0, second=0, microsecond=0),
+                                   compute, "parking3_v2"),
                             headers={"Cache-Control": "no-store"})
 
 

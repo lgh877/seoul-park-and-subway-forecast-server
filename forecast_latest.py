@@ -1,6 +1,7 @@
-"""Latest-only forecast publication. No inference in read()."""
+"""Request-driven latest-only forecast cache."""
 import logging
 import math
+from threading import Lock
 from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 
@@ -35,9 +36,10 @@ def validate(station, origin, points):
                 raise ValueError("Invalid parking count")
 
 
-def publish(db, station, expected, compute):
+def publish(db, station, expected, compute, version="v1"):
     old = latest(db, station)
-    if old and stamp(old["origin_ts"]) >= expected:
+    if old and (stamp(old["origin_ts"]) > expected or
+                (stamp(old["origin_ts"]) == expected and old["model_version"] == version)):
         return False
     result = compute()
     if not isinstance(result, dict):
@@ -45,10 +47,12 @@ def publish(db, station, expected, compute):
     origin = stamp(result["origin_ts"])
     if origin != expected:
         return False  # retry when the expected input is ready
+    if result.get("model_version", version) != version:
+        raise ValueError("Unexpected model version")
     points = result["forecasts"]
     validate(station, origin, points)
     metadata = {k: v for k, v in result.items() if k not in ("forecasts", "origin_ts")}
-    row = dict(service_id=station, model_version=result.get("model_version", "v1"),
+    row = dict(service_id=station, model_version=version,
                origin_ts=origin.isoformat(), issued_at=datetime.now(timezone.utc).isoformat(),
                horizon_hours=len(points), forecasts=points, metadata=metadata)
     db.table(TABLE).upsert(row, on_conflict="service_id").execute()
@@ -74,3 +78,22 @@ def read(db, station, horizon, expected):
     except Exception:
         LOG.exception("Forecast read failed: %s", station)
         raise HTTPException(503, "저장된 예측 결과 조회 실패") from None
+
+
+_LOCKS = {station: Lock() for station in (
+    "yeouido_line5", "yeouido_line9", "gangnam_line2",
+    "gangnam_shinbundang", "yeouido_parking3")}
+
+
+def ensure(db, station, horizon, expected_clock, compute, version):
+    """Serialize cache misses; never replace a valid result with a failed one."""
+    with _LOCKS[station]:
+        expected = expected_clock()
+        try:
+            publish(db, station, expected, lambda: compute(expected), version)
+        except Exception:
+            LOG.exception("Forecast refresh failed: %s", station)
+        result = read(db, station, horizon, expected_clock())
+        if result["model_version"] != version:
+            raise HTTPException(503, "현재 모델 버전의 예측 결과가 없습니다.")
+        return result

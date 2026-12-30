@@ -132,8 +132,14 @@ def install(app, database):
     def forecast_parking1():
         try:
             db = database()
-            now = datetime.now(KST)
-            origin = hour(now)
+            with _publish_lock:
+                now = datetime.now(KST)
+                origin = hour(now)
+                try:
+                    if not snapshot(db, origin, "origin_ts"):
+                        publish(db, now, forecast)
+                except Exception:
+                    logging.exception("1주차장 신규 예측 실패, 이전 결과 조회")
             rows = (db.table(OUTPUT).select(fields).eq("model_version", VERSION)
                     .lte("origin_ts", origin.isoformat()).order("origin_ts", desc=True)
                     .limit(1).execute().data)

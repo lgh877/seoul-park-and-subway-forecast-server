@@ -599,23 +599,12 @@ def load_station_predictions(station: str, horizon_hours: int) -> tuple[Forecast
 import forecast_latest
 
 
-def publish_subway(station):
+def compute_ready_subway(station, expected):
     group = "gangnam" if station == "gangnam_line2" else STATION_GROUPS[station]
-    if SYNC_STATE[group]["status"] != "ready" or SYNC_LOCKS[group].locked():
-        return
-    expected = get_latest_available_traffic_hour()
-    if SYNC_STATE[group]["latest_traffic_ts"] != to_kst_iso(expected):
-        return
-    forecast_latest.publish(ui_database(), station, expected,
-                            lambda: compute_station_predictions(station, 48))
-
-
-def publish_parking3():
-    now = now_kst()
-    origin = now.replace(minute=0, second=0, microsecond=0)
-    db = ui_database()
-    forecast_latest.publish(db, "yeouido_parking3", origin,
-                            lambda: parking3.predict(parking3.recent(db, now), now))
+    if (SYNC_STATE[group]["status"] != "ready" or SYNC_LOCKS[group].locked()
+            or SYNC_STATE[group]["latest_traffic_ts"] != to_kst_iso(expected)):
+        raise ForecastDataUnavailable("교통량 동기화 대기 중")
+    return compute_station_predictions(station, 48)
 
 
 scheduler = BackgroundScheduler(timezone=KST)
@@ -643,16 +632,6 @@ async def lifespan(app: FastAPI):
         id="hourly_weather_and_traffic_sync",
         replace_existing=True,
     )
-    # Independent jobs: one failed model must not block the other services.
-    for station in (*STATION_GROUPS, "gangnam_line2"):
-        scheduler.add_job(publish_subway, "interval", seconds=60, args=[station],
-                          id="publish_" + station, max_instances=1, coalesce=True,
-                          next_run_time=now_kst(), replace_existing=True)
-    for name, job in (("parking3", publish_parking3),
-                      ("parking1", lambda: parking1.publish_latest(ui_database()))):
-        scheduler.add_job(job, "interval", seconds=60, id="publish_" + name,
-                          max_instances=1, coalesce=True, next_run_time=now_kst(),
-                          replace_existing=True)
     scheduler.start()
     try:
         yield
@@ -769,8 +748,9 @@ def compute_station_predictions(station: str, horizon_hours: int):
 def get_station_predictions(station: StationChoice, horizon_hours: int = Query(default=6, ge=1, le=48)):
     if station not in (*STATION_GROUPS, "gangnam_line2"):
         raise HTTPException(404, "등록되지 않은 노선입니다.")
-    return forecast_latest.read(ui_database(), station, horizon_hours,
-                                get_latest_available_traffic_hour())
+    return forecast_latest.ensure(ui_database(), station, horizon_hours,
+                                  get_latest_available_traffic_hour,
+                                  lambda expected: compute_ready_subway(station, expected), "v1")
 
 
 @app.get("/api/predict-single/{station}")

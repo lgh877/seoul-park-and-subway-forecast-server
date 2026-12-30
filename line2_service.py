@@ -71,12 +71,10 @@ async def post_line2(request: Request):
     except (ValueError,TypeError,OverflowError):
         return error(400,"INVALID_REQUEST","요청 본문과 시간대를 포함한 정시를 확인하세요.")
     import main
-    from forecast_latest import read
     from fastapi import HTTPException
     from starlette.concurrency import run_in_threadpool
     try:
-        result = await run_in_threadpool(lambda: read(main.ui_database(), "gangnam_line2", 48,
-                                                       main.get_latest_available_traffic_hour()))
+        result = await run_in_threadpool(main.get_station_predictions, "gangnam_line2", 48)
     except HTTPException as exc:
         return error(exc.status_code,"INPUT_UNAVAILABLE",str(exc.detail))
     origin = parse_hour(result["origin_ts"])
