@@ -5,6 +5,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' show LatLng;
 
 import 'data.dart';
+import 'look.dart';
 
 class Schematic extends StatelessWidget {
   const Schematic({super.key});
@@ -12,21 +13,27 @@ class Schematic extends StatelessWidget {
   Widget build(BuildContext context) => IgnorePointer(
     child: CustomPaint(
       size: Size.infinite,
-      painter: SeoulPainter(MapCamera.of(context)),
+      painter: SeoulPainter(MapCamera.of(context), Look.of(context).night),
     ),
   );
 }
 
 class SeoulPainter extends CustomPainter {
   final MapCamera camera;
-  SeoulPainter(this.camera);
+  final bool night;
+  SeoulPainter(this.camera, [this.night = false]);
+  static const nightColors = {
+    0xffeef2f6: 0xff111a2c, 0x55ffffff: 0x12ffffff, 0xffbfdbfe: 0xff16294a, 0xffaad2ff: 0xff1d3a68,
+    0xffd1fae5: 0xff17352f, 0xffffffff: 0xff1b263c, 0xffcbd5e1: 0xff34415c, 0xff4986ce: 0xff8fb8f0, 0xff8594aa: 0xff93a2c0,
+  };
+  Color tone(int color) => Color(night ? nightColors[color] ?? color : color);
   @override
   void paint(Canvas c, Size size) {
     final s = math.pow(2, camera.zoom - 13).toDouble();
     Offset xy(double x, double y) => camera.latLngToScreenOffset(LatLng(y, x));
-    c.drawColor(const Color(0xffeef2f6), BlendMode.srcOver);
+    c.drawColor(tone(0xffeef2f6), BlendMode.srcOver);
     final grid = Paint()
-      ..color = const Color(0x55ffffff)
+      ..color = tone(0x55ffffff)
       ..strokeWidth = 1.5;
     final base = xy(126.96, 37.51);
     c.save();
@@ -51,7 +58,7 @@ class SeoulPainter extends CustomPainter {
       bool dash = false,
     }) {
       final paint = Paint()
-        ..color = Color(color)
+        ..color = tone(color)
         ..strokeWidth = width
         ..strokeJoin = StrokeJoin.round
         ..strokeCap = StrokeCap.round
@@ -91,7 +98,7 @@ class SeoulPainter extends CustomPainter {
         xy(126.932, 37.513),
         xy(126.918, 37.52),
       ], true),
-      Paint()..color = const Color(0xffd1fae5),
+      Paint()..color = tone(0xffd1fae5),
     );
     for (final road in [
       [xy(126.89, 37.497), xy(126.938, 37.534), xy(126.97, 37.558)],
@@ -170,7 +177,7 @@ class SeoulPainter extends CustomPainter {
             fontFamily: 'SeoulSans',
             fontSize: font,
             fontWeight: FontWeight.bold,
-            color: Color(color),
+            color: tone(color),
           ),
         ),
         textDirection: TextDirection.ltr,
@@ -190,5 +197,5 @@ class SeoulPainter extends CustomPainter {
 
   Offset basePoint(int i) => camera.latLngToScreenOffset(points[i]);
   @override
-  bool shouldRepaint(SeoulPainter old) => camera != old.camera;
+  bool shouldRepaint(SeoulPainter old) => camera != old.camera || night != old.night;
 }

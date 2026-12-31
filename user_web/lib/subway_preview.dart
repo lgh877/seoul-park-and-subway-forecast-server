@@ -32,6 +32,18 @@ class SubwayPreview {
     }
   }
 
+  /// Forecast of one route (index into [routes]) for the shared target hour.
+  Reading? at(int route, int hour) {
+    final target = origin?.add(Duration(hours: hour));
+    if (target == null || failed.contains(routes[route])) return null;
+    for (final r in rows[routes[route]] ?? <Reading>[]) {
+      if (r.date == target) return r;
+    }
+    return null;
+  }
+
+  String missing(int route) => busy && !failed.contains(routes[route]) ? '조회 중' : '예측 없음';
+
   String line(String id, int hour) {
     final target = origin?.add(Duration(hours: hour));
     if (failed.contains(id)) return '조회 실패';

@@ -34,6 +34,44 @@ class V2Tests(unittest.TestCase):
         with self.assertRaises(p.Unavailable):
             p.predict(self.rows[1:], self.at + timedelta(minutes=45), set())
 
+    def missing_hour(self, k, drop=()):
+        """10 o'clock origin with half-hour data, without the reading k hours ago."""
+        half = timedelta(minutes=30)
+        slots = [self.at - i * half for i in range(6)]
+        gone = {self.at - timedelta(hours=k), *drop}
+        rows = [dict(slot=t.isoformat(), seen=t.isoformat(), available=300 + 10 * i)
+                for i, t in enumerate(slots) if t not in gone]
+        groups = {h: {"최종 모델": ZeroDelta(), "도로": ZeroDelta()} for h in p.HOURS}
+        with patch.object(p, "model_groups", return_value=groups), \
+                patch.object(p, "features", wraps=p.features) as feat:
+            return p.predict(rows, self.at, set()), feat.call_args.args[0]
+
+    def test_previous_hour_filled_from_both_half_hours(self):
+        for k in (1, 2):
+            t = self.at - timedelta(hours=k)
+            out, values = self.missing_hour(k)
+            self.assertEqual(values[t], 300 + 20 * k)
+            self.assertEqual(out["filled_hours"], [t.isoformat()])
+            self.assertEqual(out["observed"], 300)
+
+    def test_previous_hour_needs_both_half_hours(self):
+        for k in (1, 2):
+            for side in (-1, 1):
+                t = self.at - timedelta(hours=k) + side * timedelta(minutes=30)
+                with self.assertRaises(p.Unavailable):
+                    self.missing_hour(k, {t})
+
+    def test_origin_never_filled(self):
+        rows = [dict(slot=t.isoformat(), seen=t.isoformat(), available=300)
+                for t in (self.at + i * timedelta(minutes=30) for i in range(-4, 2)) if t != self.at]
+        with self.assertRaises(p.Unavailable):
+            p.predict(rows, self.at + timedelta(minutes=45), set())
+
+    def test_closure_hours_not_filled(self):
+        self.at = datetime(2026, 12, 24, 0, tzinfo=p.KST)
+        with self.assertRaises(p.Unavailable):
+            self.missing_hour(1)
+
     def test_exclude_closure_only_from_history_after_dec23(self):
         closure = datetime(2026, 12, 23, 18, tzinfo=p.KST)
         abnormal = dict(slot=closure.isoformat(), seen=closure.isoformat(), available=100)

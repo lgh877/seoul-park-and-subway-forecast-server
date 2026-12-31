@@ -16,32 +16,53 @@ import 'traffic_snapshot.dart';
 import 'schematic.dart';
 import 'forecast.dart';
 import 'google_map.dart';
+import 'look.dart';
+import 'night_sky.dart';
+import 'overview.dart';
+import 'map_design.dart';
 
-void main() => runApp(
-  MaterialApp(
+void main() => runApp(const App());
+
+/// Night from sunset to sunrise in Seoul, unless the reader picked one.
+class App extends StatefulWidget {
+  const App({super.key});
+  @override
+  State<App> createState() => _AppState();
+}
+
+class _AppState extends State<App> {
+  // ?night=1 or ?night=0 in the address fixes the screen, for showing it to others.
+  bool? choice = switch (Uri.base.queryParameters['night']) { '1' => true, '0' => false, _ => null };
+  late bool auto = isNight(koreaNow());
+  late final Timer timer;
+  @override
+  void initState() {
+    super.initState();
+    timer = Timer.periodic(const Duration(seconds: 30), (_) {
+      final now = isNight(koreaNow());
+      if (now != auto) setState(() => auto = now);
+    });
+  }
+  @override
+  void dispose() { timer.cancel(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
     title: '서울 이동 예측',
-    theme: ThemeData(
-      fontFamily: "SeoulSans",
-      colorScheme: ColorScheme.fromSeed(seedColor: blue, primary: blue),
-      scaffoldBackgroundColor: const Color(0xfff1f5f9),
-      useMaterial3: true,
-    ),
-    home: const Home(),
-  ),
-);
+    theme: (choice ?? auto) ? Look.dark.theme : Look.day.theme,
+    home: Home(automatic: choice == null, onNight: (v) => setState(() => choice = v)),
+  );
+}
 
 class Home extends StatefulWidget {
-  const Home({super.key});
+  final bool automatic;
+  final ValueChanged<bool?> onNight;
+  const Home({super.key, required this.automatic, required this.onNight});
   @override
   State<Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
-  late final AnimationController shortcutController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 250),
-  );
+class _HomeState extends State<Home> {
   final map = MapController();
   List<Road> roads = [];
   final snapshot = TrafficSnapshot();
@@ -50,40 +71,60 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   bool active = false;
   Timer? timer;
   int selected = -1;
-  bool zoomed = false;
   final google = GoogleMapController();
-  bool parkingMode = false;
-  bool subwayMode = false;
+  Screen view = Screen.parking;
+  bool get overview => view == Screen.overview;
+  bool get subwayMode => view == Screen.subway;
+  bool get parkingMode => !subwayMode;
+  // ?weather=clear|cloud|fog|rain|snow in the address shows a sample effect, marked as such.
+  final Sky? sampleSky = Sky.values.asNameMap()[Uri.base.queryParameters['weather']];
+  late NightWeather? weather = sampleSky == null ? null : NightWeather(sampleSky!, null, sample: true);
+  Timer? weatherTimer;
+
+  Future<void> refreshWeather() async {
+    if (sampleSky != null || !parkingPageVisible) return;
+    NightWeather? next;
+    try {
+      next = NightWeather.parse(await request('/api/weather/now'), koreaNow());
+    } catch (_) {
+      // No weather: the night screen stays plain.
+    }
+    if (mounted) setState(() => weather = next);
+  }
   final subway = SubwayPreview();
   Timer? subwayTimer;
 
-  void toggleSubway() {
-    final enable = !subwayMode;
+  void selectView(Screen next) {
+    if (next == view) return;
     subwayTimer?.cancel();
     setState(() {
-      parkingMode = false;
-      subwayMode = enable;
-      forecastHour = enable ? 1 : 0;
+      view = next;
+      if (MediaQuery.sizeOf(context).width < 720) {
+        moved = false;
+        fitted = null;
+      }
+      forecastHour = subwayMode ? 1 : 0;
     });
-    if (enable) {
+    google.interactive(!overview);
+    if (next != Screen.parking) {
       refreshSubway();
       subwayTimer = Timer.periodic(const Duration(minutes: 1), (_) => refreshSubway());
     }
+    if (next != Screen.subway) refreshParking();
   }
 
   Future<void> refreshSubway() async {
     await subway.refresh(() {
-      if (mounted && subwayMode) setState(() {});
+      if (mounted && view != Screen.parking) setState(() {});
     });
   }
 
-  bool subwayMarker(int i) => subwayMode && (i == 0 || i == 1 || i == 4 || i == 5);
   bool gangnamSplit = false;
   double gangnamZoom = 11;
   bool splitGangnam(double zoom) {
     // Web Mercator vertical pixel separation at Gangnam latitude.
     final gap = 0.00165 * 256 * (1 << zoom.floor()) / (360 * .793);
-    return zoom >= 15 && gap >= (subwayMode ? (gangnamSplit ? 110 : 126) : (gangnamSplit ? 48 : 64));
+    return zoom >= 15 && gap >= (gangnamSplit ? 60 : 76);
   }
   void updateGangnamZoom(double zoom) {
     gangnamZoom = zoom;
@@ -91,22 +132,10 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     if (split != gangnamSplit) setState(() => gangnamSplit = split);
   }
   bool get separateGangnam => splitGangnam(gangnamZoom);
-  bool comparisonFolded = false;
   int forecastHour = 0;
   final parking = ParkingComparisonData();
   final parkingCars = ParkingCars();
   Timer? parkingTimer;
-
-  void toggleParking() {
-    subwayTimer?.cancel();
-    setState(() {
-      subwayMode = false;
-      parkingMode = !parkingMode;
-      comparisonFolded = false;
-      forecastHour = 0;
-    });
-    if (parkingMode) refreshParking();
-  }
 
   Future<void> refreshParking() async {
     if (!mounted || !parkingPageVisible) return;
@@ -155,6 +184,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     if (provider == 'google') {
       google.move(p, z);
     } else {
+      moved = true;
       map.move(p, z);
     }
   }
@@ -172,6 +202,8 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     super.initState();
     unawaited(refreshParking());
     parkingTimer = Timer.periodic(const Duration(minutes: 1), (_) => refreshParking());
+    unawaited(refreshWeather());
+    weatherTimer = Timer.periodic(const Duration(seconds: 30), (_) => refreshWeather());
     unawaited(loadMapsConfig(mapSelection));
     rootBundle.loadString('assets/geo.json').then((s) {
       if (!mounted) return;
@@ -185,19 +217,12 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
+    weatherTimer?.cancel();
     subwayTimer?.cancel();
     parkingTimer?.cancel();
-    shortcutController.dispose();
     timer?.cancel();
     map.dispose();
     super.dispose();
-  }
-
-  void settleShortcuts(bool expanded) {
-    shortcutController.animateTo(
-      expanded ? 1.0 : 0.0,
-      curve: Curves.easeOutCubic,
-    );
   }
 
   Future<void> refresh() async {
@@ -225,12 +250,25 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       const LatLng(37.516, 127.033),
     ],
     padding: EdgeInsets.fromLTRB(
-      small ? 38 : 96,
-      small ? 100 : 65,
-      small ? 38 : 210,
-      small ? 90 : 76,
+      small ? 48 : 96,
+      small ? 130 : 110,
+      small ? 48 : 96,
+      small ? 260 : 230,
     ),
   );
+  // A phone starts close to Yeouido, where both car parks would overlap on the full map.
+  CameraFit startFit(bool small) => !small || subwayMode ? fit(small) : CameraFit.coordinates(
+    coordinates: points.sublist(1, 4), maxZoom: 14, padding: const EdgeInsets.fromLTRB(70, 190, 70, 330));
+  Size? fitted;
+  bool moved = false;
+  void fitStart(Size size, bool small) {
+    if (provider == 'google' || moved || size == fitted || size.isEmpty) return;
+    fitted = size;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && provider != 'google') map.fitCamera(startFit(small));
+    });
+  }
+
   Future<void> open(int i) async {
     final p = i == 4 ? 0 : i;
     void focus(int line) {
@@ -244,94 +282,32 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     try {
       await showDialog(
         context: context,
-        builder: (_) => Forecast(p, i == 4 ? 1 : 0, focus),
+        builder: (_) => Theme(data: Look.day.theme, child: Forecast(p, i == 4 ? 1 : 0, focus)),
       );
     } finally {
-      google.interactive(true);
+      google.interactive(!overview);
     }
     if (mounted) setState(() => selected = -1);
   }
 
-  Widget marker(int i, bool compact) {
-    if (i == 5 && !subwayMode) {
-      return Center(child: GestureDetector(onTap: () => open(0), child: Container(
-        width: 48, height: 40, alignment: Alignment.center,
-        decoration: BoxDecoration(color: selected == 0 || selected == 4 ? blue : ink,
-          shape: BoxShape.circle, border: Border.all(color: Color(colors[0]), width: 3)),
-        child: const Text('강남역', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)))));
-    }
-    if (subwayMarker(i)) {
-      return Stack(clipBehavior: Clip.none, children: [
-        Align(alignment: Alignment.center, child: GestureDetector(
-          onTap: () => open(i == 5 ? 0 : i), child: Container(
-            width: 54, height: 44, alignment: Alignment.center,
-            decoration: BoxDecoration(color: selected == i || (i == 5 && (selected == 0 || selected == 4)) ? blue : ink,
-              shape: BoxShape.circle, border: Border.all(color: Color(colors[i == 5 ? 0 : i]), width: 3)),
-            child: Text(i == 5 ? '강남역' : i == 0 ? '강남 2' : i == 1 ? '여의도' : '신분당',
-              style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-          ),
-        )),
-        Positioned(left: 188, top: 0, child: GestureDetector(onTap: () => open(i == 5 ? 0 : i),
-          child: SubwayBubble(label: subway.label(i, forecastHour)),
-        )),
-      ]);
-    }
+  Widget marker(int i) {
     if (i == 2 || i == 3) {
-      return Stack(clipBehavior: Clip.none, children: [
-        Align(alignment: Alignment.bottomCenter, child: GestureDetector(
-          behavior: HitTestBehavior.opaque, onTap: () => open(i),
-          child: SizedBox(width: 44, height: 56, child: CustomPaint(
-            painter: ParkingPinPainter(selected == i ? const Color(0xff1d4ed8) : blue),
-            child: Align(alignment: const Alignment(0, -.28), child: Text(
-              i == 2 ? 'P1' : 'P3', style: const TextStyle(color: Colors.white,
-                fontSize: 12, fontWeight: FontWeight.bold))),
-          )),
-        )),
-        if (parkingMode) Positioned(left: 99, top: 11, child: GestureDetector(
-          onTap: () => open(i), child: Material(color: Colors.white, elevation: 2,
-            shape: StadiumBorder(side: const BorderSide(color: blue)),
-            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-              child: Text(parkingLabel(i), style: const TextStyle(fontSize: 11,
-                fontWeight: FontWeight.bold))))),
-        ),
-      ]);
+      final lot = i == 2 ? 1 : 3;
+      final value = parkingMode ? parking.value(lot, forecastHour) : null;
+      final old = value != null && parking.old(lot, forecastHour);
+      return Align(alignment: Alignment.bottomCenter, child: Tooltip(
+        message: '여의도 $lot주차장${old ? ' · 이전 자료' : ''}',
+        child: GestureDetector(onTap: () => open(i), child: ParkingPill(
+          name: 'P$lot', value: value == null ? null : '${fmt(value)}${old ? ' *' : ''}', selected: selected == i,
+          color: parkingMode && value != null ? parkingLevel(lot, value).color : navy)),
+      ));
     }
-    final c = Color(colors[i]);
-    final text = [
-      '강남역 (2호선)',
-      '여의도역 (5·9호선)',
-      '여의도 1주차장',
-      '여의도 3주차장',
-      '강남역 (신분당선)',
-    ][i];
-    return Center(
-      child: Tooltip(
-        message: text,
-        child: Material(
-          color: selected == i ? blue : ink,
-          elevation: 5,
-          shape: StadiumBorder(side: BorderSide(color: c, width: 2.5)),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(40),
-            onTap: () => open(i),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: compact ? 7 : 12,
-                vertical: 7,
-              ),
-              child: Text(
-                compact ? ['강남 2', '여의도', 'P1', 'P3', '신분당'][i] : text,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+    final here = selected == i || (i == 5 && (selected == 0 || selected == 4));
+    return Center(child: Tooltip(
+      message: const ['강남역 (2호선)', '여의도역 (5·9호선)', '', '', '강남역 (신분당선)', '강남역 (2호선·신분당선)'][i],
+      child: GestureDetector(onTap: () => open(i == 5 ? 0 : i), child: StationPill(
+        name: const ['강남 2', '여의도', '', '', '신분당', '강남역'][i], strong: subwayMode || here)),
+    ));
   }
 
   Future<void> details() async {
@@ -406,7 +382,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         ),
       );
     } finally {
-      google.interactive(true);
+      google.interactive(!overview);
     }
   }
 
@@ -414,179 +390,88 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     final small = size.width < 720 || size.height < 510;
-    final tiny = size.width < 420;
-    final compact = !zoomed;
-    final shortcutWidth = (size.width - 24).clamp(0.0, 155.0).toDouble();
-    final safe = MediaQuery.paddingOf(context);
-    final dialBelow = size.width < 1050;
-    final toolbar = size.width < 600 ? 76.0 : 56.0;
-    final dialHeight = (parkingMode || subwayMode) && dialBelow ? 60.0 : 0.0;
-    final shortcutHeight = (size.height - safe.vertical - toolbar - dialHeight - 12)
-        .clamp(0.0, 264.0).toDouble();
-    Widget panel(Widget child) => PointerInterceptor(
-      child: Material(
-        elevation: 4,
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        clipBehavior: Clip.antiAlias,
-        child: child,
-      ),
-    );
-    Widget nav(int i) => SizedBox(
-      width: shortcutWidth,
-      height: 56,
+    fitStart(size, small);
+    final look = Look.of(context), wear = look.night ? weather : null;
+    Widget panel(Widget child, {double radius = 24}) => PointerInterceptor(
       child: Material(
         elevation: 3,
-        color: selected == i ? blue : Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-          side: const BorderSide(color: ink, width: 1.5),
-        ),
+        shadowColor: const Color(0x551f2a44),
+        color: look.card,
+        surfaceTintColor: Colors.transparent,
+        borderRadius: BorderRadius.circular(radius),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () {
-            settleShortcuts(false);
-            open(i);
-          },
-          hoverColor: const Color(0xffdbeafe),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(names[i], style: TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.bold,
-                    color: selected == i ? Colors.white : ink,
-                  )),
-                  Text(subs[i], style: TextStyle(
-                    fontSize: 11,
-                    color: selected == i ? Colors.white : ink,
-                  )),
-                ],
-              ),
-            ),
-          ),
-        ),
+        child: child,
       ),
     );
     void zoom(int n) {
       if (provider == 'google') {
         google.zoom(n);
       } else {
+        moved = true;
         map.move(map.camera.center, (map.camera.zoom + n).clamp(9, 18));
       }
     }
 
+    final sun = sunTimes(koreaNow());
+    Widget heading(Color color) => Padding(
+      padding: const EdgeInsets.only(left: 18, right: 4),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(child: Text(overview ? '한강공원 주차 예측' : '여의도 주차 · 지하철', overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: small ? 15 : 18, fontWeight: FontWeight.w800, color: color))),
+        if (weather case final now?) Tooltip(message: '여의도 현재 날씨 · Open-Meteo', child: Padding(
+          padding: const EdgeInsets.only(left: 10), child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(!look.night && now.sky == Sky.clear ? Icons.wb_sunny : skyIcons[now.sky], size: 15, color: color.withAlpha(200)),
+            const SizedBox(width: 4),
+            Text(now.label, style: TextStyle(fontSize: 12, color: color.withAlpha(215))),
+          ]))),
+        IconButton(tooltip: look.night ? '밝은 화면으로' : '야간 화면으로', color: color, iconSize: 20,
+          onPressed: () => widget.onNight(!look.night), icon: Icon(look.night ? Icons.light_mode : Icons.dark_mode)),
+        PopupMenuButton<String>(
+          tooltip: '지도 유형과 지점 바로가기',
+          icon: Icon(Icons.menu, color: color, size: 20),
+          onSelected: (v) => v == 'auto' ? widget.onNight(null) : v.startsWith('go') ? open(int.parse(v.substring(2))) : selectProvider(v),
+          itemBuilder: (_) => [
+            for (int i = 0; i < 4; i++) PopupMenuItem(value: 'go$i', child: Text('${names[i]} 상세 보기')),
+            const PopupMenuDivider(),
+            CheckedPopupMenuItem(value: 'auto', checked: widget.automatic, child: Text('일몰·일출에 맞춰 자동 (${clock(sun.set)} / ${clock(sun.rise)})')),
+            const PopupMenuDivider(),
+            for (final t in const [('roadmap', '일반 지도'), ('satellite', '위성 지도'), ('hybrid', '혼합 지도')])
+              CheckedPopupMenuItem(value: t.$1, checked: provider == 'google' && mapType == t.$1, child: Text(t.$2)),
+          ],
+        ),
+      ]),
+    );
+    final title = panel(heading(look.text));
+    final modes = panel(ModeSwitch(view: view, onChanged: selectView));
+    final traffic = panel(Row(mainAxisSize: MainAxisSize.min, children: [
+      Flexible(child: InkWell(onTap: details, child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Text('교통량 ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: look.text)),
+            for (int i = 0; i < 3; i++) ...[
+              Icon(Icons.circle, size: 9, color: levels[i]),
+              Text(' ${const ['적음', '보통', '많음'][i]} ', style: TextStyle(fontSize: 12, color: look.text)),
+            ],
+          ]),
+          Text('여의도 ${status["yeouido"]} · 강남 ${status["gangnam"]}',
+            maxLines: small ? 2 : 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: look.soft)),
+        ]),
+      ))),
+      IconButton(tooltip: '교통량 갱신', onPressed: !active ? refresh : null,
+        icon: !active ? Icon(Icons.refresh, size: 20, color: look.text)
+          : const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))),
+    ]), radius: 18);
+    final controls = panel(Column(mainAxisSize: MainAxisSize.min, children: [
+      IconButton(tooltip: '지도 전체 맞춤', color: look.text, icon: const Icon(Icons.center_focus_strong), onPressed: () => fitPoints([
+        ...points, const LatLng(37.546, 126.902), const LatLng(37.516, 127.033)], fit(small))),
+      IconButton(tooltip: '확대', color: look.text, onPressed: () => zoom(1), icon: const Icon(Icons.add)),
+      IconButton(tooltip: '축소', color: look.text, onPressed: () => zoom(-1), icon: const Icon(Icons.remove)),
+    ]), radius: 18);
+    void setHour(int h) => setState(() => forecastHour = h);
+
     return Scaffold(
-      appBar: AppBar(
-        bottom: dialHeight == 0 ? null : PreferredSize(
-          preferredSize: Size.fromHeight(dialHeight),
-          child: SizedBox(height: dialHeight, child: ParkingTimeDial(
-            key: ValueKey(subwayMode), minHour: subwayMode ? 1 : 0, maxHour: subwayMode ? 48 : 6,
-            hour: forecastHour, onChanged: (h) => setState(() => forecastHour = h),
-          )),
-        ),
-        backgroundColor: Colors.white,
-        foregroundColor: ink,
-        surfaceTintColor: Colors.transparent,
-        elevation: 2,
-        toolbarHeight: size.width < 600 ? 76 : 56,
-        titleSpacing: size.width < 600 ? 8 : 12,
-        title: LayoutBuilder(
-          builder: (context, constraints) {
-            final narrow = constraints.maxWidth < 390;
-            final title = Text(
-              narrow ? '지하철 승하차 ·\n한강공원 주차 예측' : '지하철 승하차 · 한강공원 주차 예측',
-              textAlign: TextAlign.start,
-              style: TextStyle(fontSize: narrow ? 13 : 16, fontWeight: FontWeight.bold, height: 1.15),
-            );
-            final mapMenu = PopupMenuButton<String>(
-              tooltip: '지도 유형 선택',
-              initialValue: mapType,
-              onSelected: selectProvider,
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'roadmap', child: Text('일반 지도')),
-                PopupMenuItem(value: 'satellite', child: Text('위성 지도')),
-                PopupMenuItem(value: 'hybrid', child: Text('혼합 지도')),
-              ],
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: narrow ? 2 : 8, vertical: narrow ? 6 : 12),
-                child: Text(
-                  provider != 'google' ? '지도 연결 ▾' :
-                      mapType == 'satellite' ? '위성 지도 ▾' :
-                      mapType == 'hybrid' ? '혼합 지도 ▾' : '일반 지도 ▾',
-                  style: TextStyle(fontSize: narrow ? 11 : 12, color: blue),
-                ),
-              ),
-            );
-            if (narrow) {
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: title),
-                  mapMenu,
-                ],
-              );
-            }
-            return Row(
-              children: [
-                const Icon(Icons.directions_car, color: blue),
-                const SizedBox(width: 8),
-                Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: title)),
-                mapMenu,
-              ],
-            );
-          },
-        ),
-        actions: [
-          if ((parkingMode || subwayMode) && !dialBelow)
-            SizedBox(width: 390, child: ParkingTimeDial(
-              key: ValueKey(subwayMode), minHour: subwayMode ? 1 : 0, maxHour: subwayMode ? 48 : 6,
-            hour: forecastHour, onChanged: (h) => setState(() => forecastHour = h),
-            )),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onVerticalDragStart: (_) => shortcutController.stop(),
-            onVerticalDragUpdate: (d) {
-              if (shortcutHeight > 0) {
-                shortcutController.value = (shortcutController.value +
-                    (d.primaryDelta ?? 0) / shortcutHeight).clamp(0.0, 1.0).toDouble();
-              }
-            },
-            onVerticalDragEnd: (d) {
-              final speed = d.primaryVelocity ?? 0;
-              settleShortcuts(speed.abs() > 350 ? speed > 0 : shortcutController.value >= .5);
-            },
-            onVerticalDragCancel: () => settleShortcuts(shortcutController.value >= .5),
-            child: AnimatedBuilder(
-              animation: shortcutController,
-              builder: (_, __) => TextButton.icon(
-                label: Text(
-                  size.width < 600 ? '지점\n바로가기' : '지점 바로가기',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: size.width < 600 ? 11 : 12, height: 1.2),
-                ),
-                style: TextButton.styleFrom(
-                  foregroundColor: ink,
-                  padding: EdgeInsets.symmetric(horizontal: size.width < 600 ? 4 : 8),
-                ),
-                iconAlignment: IconAlignment.end,
-                onPressed: () => settleShortcuts(shortcutController.value < .5),
-                icon: Transform.rotate(
-                  angle: 3.141592653589793 * shortcutController.value,
-                  child: const Icon(Icons.keyboard_arrow_down),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
       body: SafeArea(
-        top: false,
         child: Stack(
           children: [
             if (provider == 'google')
@@ -618,16 +503,15 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                 options: MapOptions(
                   initialCenter: const LatLng(37.52, 126.966),
                   initialZoom: 11,
-                  initialCameraFit: fit(small),
+                  initialCameraFit: startFit(small),
                   minZoom: 9,
                   maxZoom: 18,
                   interactionOptions: const InteractionOptions(
                     flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
                   ),
-                  onPositionChanged: (camera, _) {
+                  onPositionChanged: (camera, gesture) {
+                    if (gesture) moved = true;
                     updateGangnamZoom(camera.zoom);
-                    if ((camera.zoom >= 13) != zoomed)
-                      setState(() => zoomed = camera.zoom >= 13);
                   },
                 ),
                 children: [
@@ -640,213 +524,52 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                         if (i == 5 ? !separateGangnam : (i != 0 && i != 4) || separateGangnam)
                         Marker(
                           point: i == 5 ? const LatLng(37.497125, 127.028025) : points[i],
-                          width: subwayMarker(i) ? 320 : (i == 2 || i == 3) ? 150 : (compact ? 80 : 160),
-                          height: subwayMarker(i) ? (i == 1 || i == 5 ? 132 : 80) : (i == 2 || i == 3) ? 56 : 40,
-                          alignment: subwayMarker(i) || i == 5 ? Alignment.center : (i == 2 || i == 3) ? Alignment.bottomCenter : [
-                            Alignment.topCenter,
-                            Alignment.bottomCenter,
-                            Alignment.centerRight,
-                            Alignment.topCenter,
-                            Alignment.bottomCenter,
-                          ][i],
-                          child: marker(i, compact),
+                          width: i == 2 || i == 3 ? 150 : 90,
+                          height: i == 2 || i == 3 ? 52 : 40,
+                          alignment: const [Alignment.topCenter, Alignment.bottomCenter, Alignment.topCenter, Alignment.topCenter, Alignment.bottomCenter, Alignment.center][i],
+                          child: marker(i),
                         ),
                     ],
                   ),
                 ],
               ),
-            Positioned(top: 8, left: 8, child: panel(Row(
-              mainAxisSize: MainAxisSize.min, children: [
-                TextButton.icon(onPressed: toggleParking,
-                  style: TextButton.styleFrom(backgroundColor: parkingMode ? blue : Colors.white,
-                    foregroundColor: parkingMode ? Colors.white : ink),
-                  icon: const Icon(Icons.local_parking), label: const Text('주차장')),
-                TextButton.icon(onPressed: toggleSubway,
-                  style: TextButton.styleFrom(backgroundColor: subwayMode ? blue : Colors.white,
-                    foregroundColor: subwayMode ? Colors.white : ink),
-                  icon: const Icon(Icons.train), label: const Text('지하철')),
-              ],
-            ))),
-            if (parkingMode)
-              Positioned(
-                left: 8,
-                right: small ? 8 : null,
-                top: small ? null : 62,
-                bottom: small ? 112 : null,
-                width: small ? null : 320,
-                child: panel(ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: (size.height * (small ? .40 : .65)).clamp(80.0, 550.0).toDouble()),
-                  child: ParkingComparisonPanel(data: parking, hour: forecastHour,
-                    folded: comparisonFolded, onFold: () => setState(() => comparisonFolded = !comparisonFolded),
-                    onClose: toggleParking, onDetail: (lot) => open(lot == 1 ? 2 : 3)),
-                )),
-              ),
-            Positioned(
-              top: 0,
-              right: 12,
-              width: shortcutWidth,
-              child: AnimatedBuilder(
-                animation: shortcutController,
-                builder: (_, __) {
-                  final visible = shortcutHeight * shortcutController.value;
-                  if (visible <= 0 || shortcutWidth <= 0) {
-                    return const SizedBox.shrink();
-                  }
-                  return PointerInterceptor(
-                    child: SizedBox(
-                      width: shortcutWidth,
-                      height: visible,
-                      child: ClipRect(
-                        child: OverflowBox(
-                          alignment: Alignment.topCenter,
-                          minHeight: shortcutHeight,
-                          maxHeight: shortcutHeight,
-                          child: ListView(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            children: [
-                              for (int i = 0; i < 4; i++) ...[
-                                if (i > 0) const SizedBox(height: 8),
-                                nav(i),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            if (tileError)
-              Positioned(
-                top: 8,
-                left: 10,
-                right: small ? 10 : 190,
-                child: panel(
-                  Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          googleKey.isEmpty
-                              ? '지도 설정을 가져오지 못했습니다. 서버 연결과 브라우저 키를 확인하세요.'
-                              : 'Google Maps 로딩 실패 · API 활성화, 결제, 키 제한 및 네트워크 확인',
-                        ),
-                        TextButton(
-                          onPressed: () => setState(() => tileError = false),
-                          child: const Text('닫기'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            Positioned(
-              bottom: 45,
-              right: 12,
-              child: panel(
-                Column(
-                  children: [
-                    IconButton(
-                      tooltip: '전체 보기',
-                      onPressed: () => fitPoints([
-                        ...points,
-                        const LatLng(37.546, 126.902),
-                        const LatLng(37.516, 127.033),
-                      ], fit(small)),
-                      icon: const Icon(Icons.center_focus_strong),
-                    ),
-                    IconButton(
-                      tooltip: '확대',
-                      onPressed: () => zoom(1),
-                      icon: const Icon(Icons.add),
-                    ),
-                    IconButton(
-                      tooltip: '축소',
-                      onPressed: () => zoom(-1),
-                      icon: const Icon(Icons.remove),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            Positioned(
-              bottom: 45,
-              left: 10,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: size.width - 84),
-                child: panel(
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: InkWell(
-                          onTap: details,
-                          child: Padding(
-                            padding: const EdgeInsets.all(10),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      const Text(
-                                        '교통량  ',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                      for (int i = 0; i < 3; i++) ...[
-                                        Icon(
-                                          Icons.circle,
-                                          size: 10,
-                                          color: levels[i],
-                                        ),
-                                        Text(
-                                          ' ${["적음", "보통", "많음"][i]}  ',
-                                          style: const TextStyle(fontSize: 12),
-                                        ),
-                                      ],
-                                      const Icon(Icons.expand_less, size: 17),
-                                    ],
-                                  ),
-                                  Text(
-                                    '여의도 ${status["yeouido"]}  ·  강남 ${status["gangnam"]}',
-                                    style: const TextStyle(fontSize: 11),
-                                  ),
-                                  if (!tiny)
-                                    const Text(
-                                      '구간 보기  ·  확대하면 차량 흐름 표시',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: blue,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '교통량 갱신',
-                        onPressed: !active ? refresh : null,
-                        icon: !active
-                            ? const Icon(Icons.refresh)
-                            : const SizedBox.square(
-                                dimension: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+            if (wear != null && !overview) Positioned.fill(child: NightSky(wear.sky)),
+            if (!overview) Positioned(top: 14, left: 14, right: 14, child: Wrap(
+              alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8, runSpacing: 8,
+              children: [title, modes],
+            )),
+            if (!overview) Positioned(left: 14, right: 14, bottom: 14, child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.end, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                Flexible(child: traffic), const SizedBox(width: 12), controls,
+              ]),
+              const SizedBox(height: 10),
+              panel(Padding(
+                padding: EdgeInsets.all(small ? 10 : 16),
+                child: subwayMode
+                  ? SubwaySheet(data: subway, hour: forecastHour, onHour: setHour, onDetail: open)
+                  : ParkingSheet(data: parking, hour: forecastHour, onHour: setHour, onDetail: (lot) => open(lot == 1 ? 2 : 3)),
+              ), radius: 20),
+            ])),
+            if (overview) Positioned.fill(child: PointerInterceptor(child: Material(color: look.page, child: Stack(children: [
+              if (wear != null) Positioned.fill(child: NightSky(wear.sky)),
+              Column(children: [
+                Container(width: double.infinity, color: look.night ? null : look.header, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 8,
+                    children: [heading(look.onHeader), modes])),
+                Expanded(child: Overview(parking: parking, subway: subway, onDetail: open)),
+              ]),
+            ])))),
+            if (tileError && !overview)
+              Positioned(top: small ? 122 : 76, left: 14, right: 14, child: Align(child: panel(Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  Text(googleKey.isEmpty
+                    ? '구글 지도 키가 없어 그림 지도를 보여드립니다.'
+                    : '구글 지도를 불러오지 못했습니다. 키 설정과 인터넷 연결을 확인하세요.'),
+                  TextButton(onPressed: () => setState(() => tileError = false), child: const Text('닫기')),
+                ]),
+              )))),
           ],
         ),
       ),

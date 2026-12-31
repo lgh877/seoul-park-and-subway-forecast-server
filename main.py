@@ -669,6 +669,8 @@ async def get_latest_ui_traffic():
 
 from line2_service import router as line2_router
 app.include_router(line2_router)
+from night_weather import router as weather_router
+app.include_router(weather_router)
 
 
 @app.get("/api/status")

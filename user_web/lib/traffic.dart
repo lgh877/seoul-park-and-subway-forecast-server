@@ -69,7 +69,8 @@ class _MotionState extends State<Motion> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) => CustomPaint(
     size: Size.infinite,
-    painter: FlowPainter(widget.camera, widget.roads, widget.values, clock),
+    painter: FlowPainter(widget.camera, widget.roads, widget.values, clock,
+      casing: Theme.of(context).brightness == Brightness.dark ? const Color(0xff0e1524) : Colors.white),
   );
 }
 
@@ -78,7 +79,8 @@ class FlowPainter extends CustomPainter {
   final List<Road> roads;
   final Map<String, num?> values;
   final Animation<double> clock;
-  FlowPainter(this.camera, this.roads, this.values, this.clock)
+  final Color casing;
+  FlowPainter(this.camera, this.roads, this.values, this.clock, {this.casing = Colors.white})
     : super(repaint: clock);
   static final car = TextPainter(
     text: const TextSpan(
@@ -111,7 +113,7 @@ class FlowPainter extends CustomPainter {
             ..strokeWidth = w
             ..color = color,
         );
-        line(Colors.white, width + 4);
+        line(casing, width + 4);
         line(
           Color(
             int.parse(r.info['stroke'].substring(1), radix: 16) + 0xff000000,

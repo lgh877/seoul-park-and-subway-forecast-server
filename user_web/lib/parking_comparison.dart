@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'data.dart';
+import 'look.dart';
 
 class ParkingComparisonData {
   final observations = <int, ParkingObservation>{};
@@ -54,7 +55,11 @@ class ParkingTimeDial extends StatefulWidget {
 }
 class _ParkingTimeDialState extends State<ParkingTimeDial> with SingleTickerProviderStateMixin {
   late double position = widget.hour.toDouble();
-  late final Ticker ticker = createTicker(tick);
+  late final Ticker ticker;
+  @override void initState() {
+    super.initState();
+    ticker = createTicker(tick);
+  }
   double velocity = 0;
   double? target;
   Duration previous = Duration.zero;
@@ -99,10 +104,10 @@ class _ParkingTimeDialState extends State<ParkingTimeDial> with SingleTickerProv
           left: c.maxWidth / 2 + (h - position) * extent - extent / 2,
           width: extent, top: 3, bottom: 3,
           child: Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: Material(
-            color: h == position.round() ? const Color(0xff2563eb) : const Color(0xfff1f5f9),
+            color: h == position.round() ? Look.of(context).pick : Look.of(context).fill,
             borderRadius: BorderRadius.circular(12),
             child: InkWell(borderRadius: BorderRadius.circular(12), onTap: () => start(0, snap: h.toDouble()),
-              child: Center(child: Text(h == 0 ? '현재' : '$h시간 뒤', style: TextStyle(fontSize: 12, color: h == position.round() ? Colors.white : Colors.black87))),
+              child: Center(child: Text(h == 0 ? '현재' : '$h시간 뒤', style: TextStyle(fontSize: 12, color: h == position.round() ? Look.of(context).onPick : Look.of(context).text))),
             ),
           )),
         ),
