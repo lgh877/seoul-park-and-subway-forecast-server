@@ -195,7 +195,30 @@ class SubwaySheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final target = data.origin?.add(Duration(hours: hour));
     return LayoutBuilder(builder: (_, c) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      ParkingTimeDial(hour: hour, minHour: 1, maxHour: 48, onChanged: onHour),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
+            const Text('예측 시간', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+            const Spacer(),
+            Text('$hour시간 뒤', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold,
+              color: Look.of(context).text)),
+          ]),
+          Row(children: [
+            const Text('1h', style: TextStyle(fontSize: 11)),
+            Expanded(child: Slider(
+              value: hour.clamp(1, 48).toDouble(),
+              min: 1,
+              max: 48,
+              divisions: 47,
+              label: '$hour시간 뒤',
+              semanticFormatterCallback: (value) => '${value.round()}시간 뒤',
+              onChanged: (value) => onHour(value.round()),
+            )),
+            const Text('48h', style: TextStyle(fontSize: 11)),
+          ]),
+        ]),
+      ),
       if (target != null) Padding(padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
         child: Text('${stamp(target)} 예측', style: TextStyle(fontSize: 12, color: Look.of(context).soft))),
       Wrap(children: [for (final t in order) SizedBox(width: c.maxWidth / (c.maxWidth >= 640 ? 4 : 2), child: tile(t, Look.of(context)))]),
