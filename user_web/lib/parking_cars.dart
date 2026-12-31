@@ -99,7 +99,7 @@ class ParkingCars {
     for (final lot in [1, 3]) {
       final value = data.value(lot, hour);
       final target = data.time(lot, hour);
-      if (value == null || target == null || data.old(lot, hour)) continue;
+      if (value == null || target == null || (hour == 0 && data.old(lot, hour))) continue;
       final origin = hour == 0 ? target : data.forecasts[lot]!.first.date.subtract(const Duration(hours: 1));
       final group = '$lot/${hour == 0}/';
       if (_origins[group] != origin) {

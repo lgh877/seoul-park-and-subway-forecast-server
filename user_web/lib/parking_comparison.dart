@@ -9,13 +9,13 @@ class ParkingComparisonData {
   final forecasts = <int, List<Reading>>{};
   final stale = <int, bool>{};
   final errors = <String>{};
-  bool busy = false;
+  final _pending = <String>{};
+  bool get busy => _pending.isNotEmpty;
   Future<void> refresh(VoidCallback changed, {bool includeForecasts = true}) async {
-    if (busy) return;
-    busy = true;
-    changed();
     Future<void> load(int lot, bool current) async {
       final key = '$lot/$current';
+      if (!_pending.add(key)) return;
+      changed();
       try {
         if (current) {
           observations[lot] = await currentParking(lot);
@@ -27,12 +27,12 @@ class ParkingComparisonData {
         errors.remove(key);
       } catch (_) {
         errors.add(key);
+      } finally {
+        _pending.remove(key);
+        changed();
       }
-      changed();
     }
-    try {
-      await Future.wait([for (final lot in [1, 3]) ...[load(lot, true), if (includeForecasts) load(lot, false)]]);
-    } finally { busy = false; changed(); }
+    await Future.wait([for (final lot in [1, 3]) ...[load(lot, true), if (includeForecasts) load(lot, false)]]);
   }
   num? value(int lot, int hour) => hour == 0 ? observations[lot]?.spaces : forecasts[lot]?[hour - 1].a;
   DateTime? time(int lot, int hour) => hour == 0 ? observations[lot]?.time : forecasts[lot]?[hour - 1].date;
