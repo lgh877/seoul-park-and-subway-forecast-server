@@ -15,14 +15,13 @@ class Admin extends StatelessWidget {
   const Admin({super.key});
   @override
   Widget build(BuildContext context) => DefaultTabController(
-    length: 2,
+    length: 1,
     child: Scaffold(
       appBar: AppBar(
         title: const Text('서울 이동 예측 · 관리자'),
         bottom: const TabBar(
           tabs: [
             Tab(text: '연도별 공휴일·명절'),
-            Tab(text: '주차장 평가'),
           ],
         ),
       ),
@@ -38,7 +37,7 @@ class ConstrainedAdmin extends StatelessWidget {
     constraints: const BoxConstraints(maxWidth: 850),
     child: const TabBarView(
       physics: NeverScrollableScrollPhysics(),
-      children: [Editor(), History()],
+      children: [Editor()],
     ),
   );
 }
