@@ -21,7 +21,7 @@
   const colors = ['#00a84d','#996cac','#2563eb','#2563eb','#d4003b'];
   function fit(h, pts) { if(!h.map) return; const bounds = new google.maps.LatLngBounds(); pts.forEach(p=>bounds.extend(p)); h.map.fitBounds(bounds,{top:100,bottom:110,left:40,right:40}); }
   function create(el,key,tap,error) {
-    // Keep the map's own DOM node and Google objects for the page lifetime.
+    // Reuse the map and its DOM node except when the color scheme changes.
     const h = shared ??= {el:document.createElement('div'),data:{roads:[],selected:-1},markers:[],raf:0,clock:0,visible:false};
     const lease = {h};
     h.lease=lease; h.tap=tap; h.error=error; h.enabled=true;
@@ -39,7 +39,13 @@
     if(h.map){google.maps.event.trigger(h.map,'resize');repaint(h);return lease;}
     load(key).then(() => {
       if(!h.lease||h.map||h.failed)return;
-      h.map = new google.maps.Map(h.el,{center:{lat:37.52,lng:126.966},zoom:11,mapTypeId:mapType(h),tilt:0,minZoom:9,maxZoom:18,disableDefaultUI:true,gestureHandling:'greedy',clickableIcons:false,keyboardShortcuts:true});
+      initMap(h);
+    }).catch(e=>{console.error(e);h.failed=true;fail(h);});
+    return lease;
+  }
+  function initMap(h,camera) {
+      h.night=!!h.data.night;
+      h.map = new google.maps.Map(h.el,{center:camera?.center??{lat:37.52,lng:126.966},zoom:camera?.zoom??11,colorScheme:h.night?'DARK':'LIGHT',mapTypeId:mapType(h),tilt:0,minZoom:9,maxZoom:18,disableDefaultUI:true,gestureHandling:'greedy',clickableIcons:false,keyboardShortcuts:true});
       h.markers = points.map((position,i)=>{
         const m = new google.maps.Marker({map:h.map,position,title:names[i],label:{text:['강남 2','여의도','P1','P3','신분당'][i],color:'#fff',fontWeight:'bold',fontSize:'12px'},icon:{path:google.maps.SymbolPath.CIRCLE,scale:22,fillColor:'#17283e',fillOpacity:1,strokeColor:colors[i],strokeWeight:3}});
         m.addListener('click',()=>h.tap?.(i)); return m;
@@ -56,12 +62,28 @@
       cars.onRemove = () => { for (const el of h.carNodes.values()) el.remove(); h.carNodes.clear(); };
       cars.draw = () => drawParkingCars(h);
       cars.setMap(h.map);
-      fit(h,[...points,{lat:37.546,lng:126.902},{lat:37.516,lng:127.033}]);
+      if(!camera)fit(h,[...points,{lat:37.546,lng:126.902},{lat:37.516,lng:127.033}]);
       h.listeners=[h.map.addListener('zoom_changed',()=>{gangnamVisibility(h);paint(h,h.clock); schedule(h);}),h.map.addListener('idle',()=>{gangnamVisibility(h);paint(h,h.clock);schedule(h);})];
       h.resize = new ResizeObserver(()=>paint(h,h.clock)); h.resize.observe(h.el);
       updateMarkers(h); schedule(h);
-    }).catch(e=>{console.error(e);h.failed=true;fail(h);});
-    return lease;
+  }
+  function syncScheme(h) {
+    if(!h.map || h.night===!!h.data.night)return false;
+    const camera={center:h.map.getCenter(),zoom:h.map.getZoom()};
+    if(h.raf)cancelAnimationFrame(h.raf);
+    h.raf=0;h.lastFrame=null;
+    h.resize?.disconnect();
+    for(const listener of h.listeners??[])listener.remove();
+    for(const badge of Object.values(h.badges??{}))badge.setMap(null);
+    h.badges={};
+    for(const marker of h.markers){google.maps.event.clearInstanceListeners(marker);marker.setMap(null);}
+    h.markers=[];
+    h.overlay?.setMap(null);h.carOverlay?.setMap(null);
+    google.maps.event.clearInstanceListeners(h.map);
+    h.map=null;
+    h.el.replaceChildren();
+    initMap(h,camera);
+    return true;
   }
   function gangnamVisibility(h) {
     if(h.markers.length!==6)return;
@@ -187,7 +209,7 @@
   function mapType(h){return ['roadmap','satellite','hybrid'].includes(h.data.mapType)?h.data.mapType:'roadmap';}
   function current(lease){return lease.h.lease===lease?lease.h:null;}
   window.seoulGoogle={create,
-    update(lease,json){const h=current(lease);if(!h||h.json===json)return;const previous=h.data.selected, previousLabels=JSON.stringify(h.data.parkingLabels);h.json=json;h.data=JSON.parse(json);if(h.map){const type=mapType(h);if(h.map.getMapTypeId()!==type){h.map.setMapTypeId(type);h.map.setTilt(0);}if(previous!==h.data.selected||previousLabels!==JSON.stringify(h.data.parkingLabels))updateMarkers(h);repaint(h);}},
+    update(lease,json){const h=current(lease);if(!h||h.json===json)return;const previous=h.data.selected, previousLabels=JSON.stringify(h.data.parkingLabels);h.json=json;h.data=JSON.parse(json);if(h.map){if(syncScheme(h))return;const type=mapType(h);if(h.map.getMapTypeId()!==type){h.map.setMapTypeId(type);h.map.setTilt(0);}if(previous!==h.data.selected||previousLabels!==JSON.stringify(h.data.parkingLabels))updateMarkers(h);repaint(h);}},
     move(lease,lat,lng,zoom){const h=current(lease);if(h?.map){h.map.panTo({lat,lng});if(h.map.getZoom()!==zoom)h.map.setZoom(zoom);}},
     zoom(lease,d){const h=current(lease);if(h?.map)h.map.setZoom(Math.max(9,Math.min(18,h.map.getZoom()+d)));},
     fit(lease,json){const h=current(lease);if(h)fit(h,JSON.parse(json));},

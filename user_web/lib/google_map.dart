@@ -53,6 +53,7 @@ Map<String, double> _point(LatLng p) => {'lat': p.latitude, 'lng': p.longitude};
 class GoogleMapView extends StatefulWidget {
   final String browserKey;
   final String mapType;
+  final bool night;
   final GoogleMapController controller;
   final List<Road> roads;
   final Map<String, num?> values;
@@ -65,6 +66,7 @@ class GoogleMapView extends StatefulWidget {
     super.key,
     required this.browserKey,
     this.mapType = 'roadmap',
+    this.night = false,
     required this.controller,
     required this.roads,
     required this.values,
@@ -86,6 +88,7 @@ class _GoogleMapViewState extends State<GoogleMapView> {
     if (h == null) return;
     final data = jsonEncode({
       'mapType': widget.mapType,
+      'night': widget.night,
       'selected': widget.selected,
       'parkingLabels': widget.parkingLabels,
       'parkingCars': widget.parkingCars,

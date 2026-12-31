@@ -478,6 +478,7 @@ class _HomeState extends State<Home> {
               GoogleMapView(
                 browserKey: googleKey,
                 mapType: mapType,
+                night: look.night,
                 controller: google,
                 roads: roads,
                 values: values,
