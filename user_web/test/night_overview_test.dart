@@ -56,13 +56,39 @@ void main() {
         addTearDown(t.view.reset);
         int? point;
         await t.pumpWidget(MaterialApp(theme: look.theme, home: Scaffold(body: Overview(parking: parking(), subway: subway(), onDetail: (p) => point = p))));
-        expect(find.textContaining('398'), findsWidgets);
-        expect(find.textContaining('16,134'), findsOneWidget);
+        expect(find.text('여의도 3주차장 · 지금 주차 가능'), findsOneWidget);
+        expect(find.text('398'), findsWidgets);
         expect(find.text('예측 없음'), findsNWidgets(3));
-        await t.tap(find.text('여의도 1주차장'));
-        expect(point, 2);
+        await t.tap(find.text('자세히 보기'));
+        expect(point, 3);
+        // 카드
+        await t.tap(find.text('강남 2호선'));
+        await t.pumpAndSettle();
+        expect(find.text('강남 2호선 · 1시간 뒤 하차 인원'), findsOneWidget);
+        expect(find.text('16,134'), findsOneWidget);
+        await t.tap(find.text('자세히 보기'));
+        expect(point, 0);
+        await t.tap(find.text('여의도 3주차장'));
+        await t.pumpAndSettle();
+        // 옆으로 밀기와 화살표, 끝에서 처음으로
+        await t.fling(find.text('여의도 3주차장 · 지금 주차 가능'), const Offset(-200, 0), 900);
+        await t.pumpAndSettle();
+        expect(find.text('여의도 1주차장 · 지금 주차 가능'), findsOneWidget);
+        await t.fling(find.text('여의도 1주차장 · 지금 주차 가능'), const Offset(200, 0), 900);
+        await t.pumpAndSettle();
+        await t.timedDrag(find.text('여의도 3주차장 · 지금 주차 가능'), const Offset(-90, 0), const Duration(seconds: 2));
+        await t.pumpAndSettle();
+        expect(find.text('여의도 1주차장 · 지금 주차 가능'), findsOneWidget);
+        await t.tap(find.byTooltip('이전'));
+        await t.pumpAndSettle();
+        await t.tap(find.byTooltip('이전'));
+        await t.pumpAndSettle();
+        expect(find.text('강남 신분당선 · 1시간 뒤 하차 인원'), findsOneWidget);
+        await t.tap(find.byTooltip('다음'));
+        await t.pumpAndSettle();
+        expect(find.text('여의도 3주차장 · 지금 주차 가능'), findsOneWidget);
         await t.pumpWidget(MaterialApp(theme: look.theme, home: Scaffold(body: Overview(parking: ParkingComparisonData(), subway: SubwayPreview(), onDetail: (_) {}))));
-        expect(find.text('자료 없음'), findsNWidgets(2));
+        expect(find.text('자료 없음'), findsNWidgets(3));
       });
     }
   }
