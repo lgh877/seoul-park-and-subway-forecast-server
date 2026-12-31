@@ -108,6 +108,21 @@ def features(values, at, h, special):
     return pd.DataFrame([row], columns=FEATURES, dtype=float)
 
 
+def fill_previous_hours(values, rows, at, seen):
+    """Fill a missing 1h/2h-old reading with the mean of the readings 30 minutes
+    before and after it. The origin itself must always be a real observation."""
+    half = timedelta(minutes=30)
+    known = {dt(r["slot"]): max(0, min(CAP, int(r["available"])))
+             for r in rows if dt(r["seen"]) <= seen}
+    filled = []
+    for k in (1, 2):
+        t = at - timedelta(hours=k)
+        if t not in values and t - half in known and t + half in known:
+            values[t] = (known[t - half] + known[t + half]) / 2
+            filled.append(t.isoformat())
+    return filled
+
+
 def predict(rows, now, special=None):
     # Keep the crawler's half-hour data and the /current endpoint intact.
     # Only prediction origins are restricted to actual hourly observations.
@@ -121,6 +136,10 @@ def predict(rows, now, special=None):
     at = origin
     seen = dt(obs[at]["seen"])
     values = {t: max(0, min(CAP, int(r["available"]))) for t, r in obs.items() if dt(r["seen"]) <= seen}
+    # Before the closure filter, so that excluded hours are never filled in.
+    filled = fill_previous_hours(values, rows, at, seen)
+    if filled:
+        log.warning("P3 missing hourly readings filled from half-hour data: %s", filled)
     # The documented road closure is excluded from reference history only
     # for origins on or after Dec 24; never delete the original observations.
     closure_start = datetime(2026, 12, 23, 18, tzinfo=KST)
@@ -154,7 +173,8 @@ def predict(rows, now, special=None):
         predictions.append(dict(hours_ahead=h, target_ts=(at+timedelta(hours=h)).isoformat(),
                                 available=round(max(0, min(CAP, result)))))
     return dict(lot=3, capacity=CAP, origin_ts=at.isoformat(), observed=values[at],
-                forecasts=predictions, model_version="parking3_v2", model_variant=variant)
+                forecasts=predictions, model_version="parking3_v2", model_variant=variant,
+                filled_hours=filled)
 
 
 def recent(db, now):
